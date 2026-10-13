@@ -1,0 +1,29 @@
+# Python 가상환경
+.venv/
+venv/
+env/
+
+# Python 캐시 파일
+__pycache__/
+*.py[cod]
+*.pyd
+
+# 환경변수 및 비밀 정보
+.env
+.env.*
+!.env.example
+
+# 테스트 및 도구 캐시
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 로그 파일
+*.log
+logs/
+
+# 에디터 및 운영체제 파일
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
