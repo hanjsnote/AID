@@ -1,3 +1,4 @@
+import json
 import os
 
 from dotenv import load_dotenv
@@ -5,7 +6,7 @@ from openai import OpenAI
 from openpyxl import load_workbook
 
 # 1. 환경변수와 OpenAI API 클라이언트 설정
-load_dotenv() 
+load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
 
@@ -14,31 +15,22 @@ if not api_key:
 
 client = OpenAI(api_key=api_key)
 
+
 # 2. 엑셀 파일 읽기
 def read_excel(file_path):
-    workbook = load_workbook(
-        filename=file_path,
-        read_only=True,
-        data_only=True
-    )
+    workbook = load_workbook(filename=file_path, read_only=True, data_only=True)
 
     try:
         worksheet = workbook.active
         output_lines = []
 
         # 첫 실험에서는 이미 확인한 51~59행만 읽기
-        for row in worksheet.iter_rows(
-            min_row=51,
-            max_row=59,
-            values_only=False
-        ):
+        for row in worksheet.iter_rows(min_row=51, max_row=59, values_only=False):
             cells = []
 
             for cell in row:
                 if cell.value is not None:
-                    cells.append(
-                        f"{cell.coordinate}: {cell.value}"
-                    )
+                    cells.append(f"{cell.coordinate}: {cell.value}")
 
             if cells:
                 output_lines.append(" | ".join(cells))
@@ -47,6 +39,7 @@ def read_excel(file_path):
 
     finally:
         workbook.close()
+
 
 # 3. 엑셀 데이터를 GPT에 전달
 def extract_ad_data(report_data):
@@ -92,12 +85,10 @@ source_cells에는 실제로 참고한 셀 좌표를 기록하세요.
 원본 데이터:
 {report_data}
 """
-    response = client.responses.create(
-        model="gpt-5.4-mini",
-        input=prompt
-    )
+    response = client.responses.create(model="gpt-5.4-mini", input=prompt)
 
     return response.output_text
+
 
 # 4. 실행
 if __name__ == "__main__":
@@ -109,3 +100,40 @@ if __name__ == "__main__":
     print("\n===== GPT 추출 결과 =====")
     result = extract_ad_data(report_data)
     print(result)
+
+    # GPT 응답의 JSON 문자열을 Python 자료형으로 반환
+    try:
+        data = json.loads(result)
+
+        # 추출된 데이터의 기본 구조 확인
+        media_data = data["media_data"]
+        print("\n===== 추출 데이터 검증 ======")
+        print("매체 데이터 개수:", len(media_data))
+
+        for media in media_data:
+            print(
+                f"매체명: {media['media']}, "
+                f"노출: {media['impressions']}, "
+                f"클릭: {media['clicks']}, "
+                f"광고비: {media['ad_cost']}"
+            )
+
+    except json.JSONDecodeError as error:
+        print("JSON 변환에 실패했습니다.")
+        print(error)
+        print("GPT 원본 응답:")
+        print(result)
+        raise
+
+    print("\n===== 변환 결과 확인 =====")
+    print("데이터 자료형:", type(data).__name__)
+    print("최상위 키:", list(data.keys()))
+
+    print("\n===== 광고 매체별 데이터 =====")
+    for media in data["media_data"]:
+        print(f"매체: {media['media']}")
+        print(f"노출: {media['impressions']:,}")
+        print(f"클릭: {media['clicks']:,}")
+        print(f"CTR: {media['ctr']}")
+        print(f"전환수: {media['conversions']:,}")
+        print("-" * 30)
