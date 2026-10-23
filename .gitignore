@@ -12,6 +12,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+data/
 
 # 테스트 및 도구 캐시
 .pytest_cache/
