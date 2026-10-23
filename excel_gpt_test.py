@@ -1,3 +1,4 @@
+import json
 import os
 
 from dotenv import load_dotenv
@@ -109,3 +110,26 @@ if __name__ == "__main__":
     print("\n===== GPT 추출 결과 =====")
     result = extract_ad_data(report_data)
     print(result)
+
+    # GPT 응답의 JSON 문자열을 Python 자료형으로 반환
+    try:
+        data = json.loads(result)
+    except json.JSONDecodeError as error:
+        print("JSON 변환에 실패했습니다.")
+        print(error)
+        print("GPT 원본 응답:")
+        print(result)
+        raise
+
+    print("\n===== 변환 결과 확인 =====")
+    print("데이터 자료형:", type(data).__name__)
+    print("최상위 키:", list(data.keys()))
+
+    print("\n===== 광고 매체별 데이터 =====")
+    for media in data["media_data"]:
+        print(f"매체: {media['media']}")
+        print(f"노출: {media['impressions']:,}")
+        print(f"클릭: {media['clicks']:,}")
+        print(f"CTR: {media['ctr']}")
+        print(f"전환수: {media['conversions']:,}")
+        print("-" * 30)
