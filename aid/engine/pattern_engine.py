@@ -1,14 +1,8 @@
-
 from pathlib import Path
 
 from openpyxl import load_workbook
 
-
-EXCEL_PATH = (
-    Path(__file__).parent
-    / "data"
-    / "WOLF_WORKS_4608_patterns.xlsx"
-)
+EXCEL_PATH = Path(__file__).parent / "data" / "WOLF_WORKS_4608_patterns.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
 
@@ -47,9 +41,7 @@ def load_patterns():
 
         # 열 제목과 열 위치를 연결한다.
         column_indexes = {
-            header: index
-            for index, header in enumerate(headers)
-            if header is not None
+            header: index for index, header in enumerate(headers) if header is not None
         }
 
         required_headers = [
@@ -63,15 +55,11 @@ def load_patterns():
         ]
 
         missing_headers = [
-            header
-            for header in required_headers
-            if header not in column_indexes
+            header for header in required_headers if header not in column_indexes
         ]
 
         if missing_headers:
-            raise ValueError(
-                f"엑셀에 필요한 열이 없습니다: {missing_headers}"
-            )
+            raise ValueError(f"엑셀에 필요한 열이 없습니다: {missing_headers}")
 
         patterns = []
 
@@ -83,27 +71,21 @@ def load_patterns():
                 continue
 
             required_directions = {
-                metric: row[column_indexes[metric]]
-                for metric in REQUIRED_METRICS
+                metric: row[column_indexes[metric]] for metric in REQUIRED_METRICS
             }
 
             optional_directions = {
-                metric: row[column_indexes[metric]]
-                for metric in OPTIONAL_METRICS
+                metric: row[column_indexes[metric]] for metric in OPTIONAL_METRICS
             }
 
             pattern = {
                 "pattern_id": pattern_id,
                 "required_directions": required_directions,
                 "optional_directions": optional_directions,
-                "selected_metric_count": row[
-                    column_indexes["선택지표 수"]
-                ],
+                "selected_metric_count": row[column_indexes["선택지표 수"]],
                 "diagnosis": row[column_indexes["진단 유형"]],
                 "insight": row[column_indexes["인사이트(가설)"]],
-                "recommended_action": row[
-                    column_indexes["AE 추천 실행 업무"]
-                ],
+                "recommended_action": row[column_indexes["AE 추천 실행 업무"]],
                 "validation_metric": row[column_indexes["검증 지표"]],
             }
 
@@ -114,19 +96,16 @@ def load_patterns():
     finally:
         workbook.close()
 
+
 def find_patterns(input_directions, patterns):
     """필수 지표 6개의 방향이 일치하는 패턴을 모두 찾는다."""
 
     missing_metrics = [
-        metric
-        for metric in REQUIRED_METRICS
-        if metric not in input_directions
+        metric for metric in REQUIRED_METRICS if metric not in input_directions
     ]
 
     if missing_metrics:
-        raise ValueError(
-            f"필수 지표가 누락되었습니다: {missing_metrics}"
-        )
+        raise ValueError(f"필수 지표가 누락되었습니다: {missing_metrics}")
 
     valid_directions = {"↑ 상승", "↓ 하락"}
 
@@ -138,18 +117,26 @@ def find_patterns(input_directions, patterns):
 
     if invalid_metrics:
         raise ValueError(
-            f"지표 방향은 '↑ 상승' 또는 '↓ 하락'이어야 합니다: "
-            f"{invalid_metrics}"
+            f"지표 방향은 '↑ 상승' 또는 '↓ 하락'이어야 합니다: " f"{invalid_metrics}"
         )
 
     matched_patterns = []
 
     for pattern in patterns:
-        if all(
+        required_match = all(
             pattern["required_directions"][metric]
             == input_directions[metric]
             for metric in REQUIRED_METRICS
-        ):
+        )
+
+        optional_match = all(
+            pattern["optional_directions"][metric]
+            == input_directions[metric]
+            for metric in OPTIONAL_METRICS
+            if metric in input_directions
+        )
+
+        if required_match and optional_match:
             matched_patterns.append(pattern)
 
     return matched_patterns
@@ -166,6 +153,8 @@ def main():
         "매체비": "↓ 하락",
         "CTR": "↑ 상승",
         "CPM": "↓ 하락",
+        "도달수": "↑ 상승",
+        "빈도": "↓ 하락",
     }
 
     matches = find_patterns(test_directions, patterns)
@@ -176,10 +165,8 @@ def main():
         print(f"진단: {pattern['diagnosis']}")
         print(f"인사이트: {pattern['insight']}")
         print(f"추천 실행 업무: {pattern['recommended_action']}")
-        print(
-            "선택 지표 조건: "
-            f"{pattern['optional_directions']}"
-        )
+        print("선택 지표 조건: " f"{pattern['optional_directions']}")
+
 
 if __name__ == "__main__":
     main()
