@@ -2,7 +2,8 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-EXCEL_PATH = Path(__file__).parent / "data" / "WOLF_WORKS_4608_patterns.xlsx"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
 
@@ -98,6 +99,19 @@ def load_patterns():
 
 
 def find_patterns(input_directions, patterns):
+    normalized_directions = {
+        metric: direction
+        for metric, direction in input_directions.items()
+        if direction != "미포함"
+    }
+
+    normalized_optional_directions = {
+        metric: input_directions[metric]
+        for metric in OPTIONAL_METRICS
+        if metric in input_directions
+        and input_directions[metric] != "미포함"
+    }
+
     """필수 지표 6개의 방향이 일치하는 패턴을 모두 찾는다."""
 
     missing_metrics = [
@@ -130,10 +144,8 @@ def find_patterns(input_directions, patterns):
         )
 
         optional_match = all(
-            pattern["optional_directions"][metric]
-            == input_directions[metric]
-            for metric in OPTIONAL_METRICS
-            if metric in input_directions
+            pattern["optional_directions"][metric] == direction
+            for metric, direction in normalized_optional_directions.items()
         )
 
         if required_match and optional_match:
@@ -151,10 +163,9 @@ def main():
         "클릭수": "↓ 하락",
         "CPC": "↓ 하락",
         "매체비": "↓ 하락",
-        "CTR": "↑ 상승",
+        "CTR": "↓ 하락",
         "CPM": "↓ 하락",
-        "도달수": "↑ 상승",
-        "빈도": "↓ 하락",
+        "도달수": "↓ 하락",
     }
 
     matches = find_patterns(test_directions, patterns)
