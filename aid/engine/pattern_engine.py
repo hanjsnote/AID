@@ -13,9 +13,6 @@ def check_patterns(patterns):
         )
         for p in patterns
     ]
-    # keys의 0번째 값 출력 확인
-    print(f"첫 번째 패턴의 키: {keys[0]}")
-    
 
     # 선택지표 수 열이 실제 값과 맞는지 점검 (엑셀 입력 실수 확인)
     mismatched = [
@@ -133,18 +130,6 @@ def load_patterns():
 
 
 def find_patterns(input_directions, patterns):
-    normalized_directions = {
-        metric: direction
-        for metric, direction in input_directions.items()
-        if direction != "미포함"
-    }
-
-    normalized_optional_directions = {
-        metric: input_directions[metric]
-        for metric in OPTIONAL_METRICS
-        if metric in input_directions
-        and input_directions[metric] != "미포함"
-    }
 
     """필수 지표 6개의 방향이 일치하는 패턴을 모두 찾는다."""
 
@@ -178,8 +163,9 @@ def find_patterns(input_directions, patterns):
         )
 
         optional_match = all(
-            pattern["optional_directions"][metric] == direction
-            for metric, direction in normalized_optional_directions.items()
+            pattern["optional_directions"][metric]
+            == input_directions.get(metric, "미포함")
+            for metric in OPTIONAL_METRICS
         )
 
         if required_match and optional_match:
@@ -200,11 +186,7 @@ def main():
         "매체비": "↓ 하락",
         "CTR": "↓ 하락",
         "CPM": "↓ 하락",
-        "도달수": "미포함",
-        "빈도": "미포함",
-        "전환수": "미포함",
-        "CPA": "미포함",
-        "랜딩페이지 조회수": "미포함",
+        "도달수": "↓ 하락",
     }
 
     matches = find_patterns(test_directions, patterns)
