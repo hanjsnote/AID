@@ -1,6 +1,40 @@
+from collections import Counter
 from pathlib import Path
-
 from openpyxl import load_workbook
+
+def check_patterns(patterns):
+    """패턴 데이터의 구조를 점검한다."""
+
+    # 필수 6개 + 선택 5개의 방향을 묶어 키(튜플)로 만든다.
+    keys = [
+        (
+            tuple(p["required_directions"][m] for m in REQUIRED_METRICS),
+            tuple(p["optional_directions"][m] for m in OPTIONAL_METRICS),
+        )
+        for p in patterns
+    ]
+    # keys의 0번째 값 출력 확인
+    print(f"첫 번째 패턴의 키: {keys[0]}")
+    
+
+    # 선택지표 수 열이 실제 값과 맞는지 점검 (엑셀 입력 실수 확인)
+    mismatched = [
+        p["pattern_id"]
+        for p in patterns
+        if p["selected_metric_count"]
+        != sum(1 for v in p["optional_directions"].values() if v != "미포함")
+    ]
+    print(f"선택지표 수가 실제와 다른 패턴: {mismatched}")
+
+    required_combos = {key[0] for key in keys}
+    count_by_selected = Counter(p["selected_metric_count"] for p in patterns)
+    direction_values = {value for key in keys for part in key for value in part}
+
+    print(f"패턴 수: {len(patterns)}")
+    print(f"서로 다른 (필수+선택) 키 수: {len(set(keys))}")
+    print(f"필수 지표 조합 수: {len(required_combos)}")
+    print(f"선택 지표 수별 패턴 수: {dict(count_by_selected)}")
+    print(f"방향 값 종류: {direction_values}")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
@@ -157,6 +191,7 @@ def main():
     patterns = load_patterns()
 
     print(f"읽어온 패턴 수: {len(patterns)}")
+    check_patterns(patterns)
 
     test_directions = {
         "노출수": "↓ 하락",
@@ -165,7 +200,11 @@ def main():
         "매체비": "↓ 하락",
         "CTR": "↓ 하락",
         "CPM": "↓ 하락",
-        "도달수": "↓ 하락",
+        "도달수": "미포함",
+        "빈도": "미포함",
+        "전환수": "미포함",
+        "CPA": "미포함",
+        "랜딩페이지 조회수": "미포함",
     }
 
     matches = find_patterns(test_directions, patterns)
