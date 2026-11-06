@@ -130,7 +130,6 @@ def load_patterns():
 
 
 def find_patterns(input_directions, patterns):
-
     """필수 지표 6개의 방향이 일치하는 패턴을 모두 찾는다."""
 
     missing_metrics = [
@@ -173,6 +172,29 @@ def find_patterns(input_directions, patterns):
 
     return matched_patterns
 
+def diagnose(input_directions, patterns):
+    """입력 방향을 진단해 상태값(matched / insufficient / no_match)을 반환한다."""
+
+    missing_metrics = [
+        metric for metric in REQUIRED_METRICS if metric not in input_directions
+    ]
+
+    if missing_metrics:
+        return {"status": "insufficient", "missing_metrics": missing_metrics}
+
+    matches = find_patterns(input_directions, patterns)
+
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"패턴표에 중복된 패턴이 있습니다: {[p['pattern_id'] for p in matches]}"
+        )
+
+    if not matches:
+        return {"status": "no_match", "input": dict(input_directions)}
+
+    return {"status": "matched", "pattern": matches[0]}
+
+
 def main():
     patterns = load_patterns()
 
@@ -189,15 +211,18 @@ def main():
         "도달수": "↓ 하락",
     }
 
-    matches = find_patterns(test_directions, patterns)
-    print(f"\n매칭된 패턴 수: {len(matches)}")
+    # matches = find_patterns(test_directions, patterns)
+    # print(f"\n매칭된 패턴 수: {len(matches)}")
 
-    for pattern in matches[:10]:
-        print(f"\n패턴 ID: {pattern['pattern_id']}")
-        print(f"진단: {pattern['diagnosis']}")
-        print(f"인사이트: {pattern['insight']}")
-        print(f"추천 실행 업무: {pattern['recommended_action']}")
-        print("선택 지표 조건: " f"{pattern['optional_directions']}")
+    result = diagnose(test_directions, patterns)
+    print(result["status"])
+
+    # for pattern in matches[:10]:
+    #     print(f"\n패턴 ID: {pattern['pattern_id']}")
+    #     print(f"진단: {pattern['diagnosis']}")
+    #     print(f"인사이트: {pattern['insight']}")
+    #     print(f"추천 실행 업무: {pattern['recommended_action']}")
+    #     print("선택 지표 조건: " f"{pattern['optional_directions']}")
 
 
 if __name__ == "__main__":
