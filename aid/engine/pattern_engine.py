@@ -1,6 +1,37 @@
+from collections import Counter
 from pathlib import Path
-
 from openpyxl import load_workbook
+
+def check_patterns(patterns):
+    """패턴 데이터의 구조를 점검한다."""
+
+    # 필수 6개 + 선택 5개의 방향을 묶어 키(튜플)로 만든다.
+    keys = [
+        (
+            tuple(p["required_directions"][m] for m in REQUIRED_METRICS),
+            tuple(p["optional_directions"][m] for m in OPTIONAL_METRICS),
+        )
+        for p in patterns
+    ]
+
+    # 선택지표 수 열이 실제 값과 맞는지 점검 (엑셀 입력 실수 확인)
+    mismatched = [
+        p["pattern_id"]
+        for p in patterns
+        if p["selected_metric_count"]
+        != sum(1 for v in p["optional_directions"].values() if v != "미포함")
+    ]
+    print(f"선택지표 수가 실제와 다른 패턴: {mismatched}")
+
+    required_combos = {key[0] for key in keys}
+    count_by_selected = Counter(p["selected_metric_count"] for p in patterns)
+    direction_values = {value for key in keys for part in key for value in part}
+
+    print(f"패턴 수: {len(patterns)}")
+    print(f"서로 다른 (필수+선택) 키 수: {len(set(keys))}")
+    print(f"필수 지표 조합 수: {len(required_combos)}")
+    print(f"선택 지표 수별 패턴 수: {dict(count_by_selected)}")
+    print(f"방향 값 종류: {direction_values}")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
@@ -99,18 +130,6 @@ def load_patterns():
 
 
 def find_patterns(input_directions, patterns):
-    normalized_directions = {
-        metric: direction
-        for metric, direction in input_directions.items()
-        if direction != "미포함"
-    }
-
-    normalized_optional_directions = {
-        metric: input_directions[metric]
-        for metric in OPTIONAL_METRICS
-        if metric in input_directions
-        and input_directions[metric] != "미포함"
-    }
 
     """필수 지표 6개의 방향이 일치하는 패턴을 모두 찾는다."""
 
@@ -144,8 +163,9 @@ def find_patterns(input_directions, patterns):
         )
 
         optional_match = all(
-            pattern["optional_directions"][metric] == direction
-            for metric, direction in normalized_optional_directions.items()
+            pattern["optional_directions"][metric]
+            == input_directions.get(metric, "미포함")
+            for metric in OPTIONAL_METRICS
         )
 
         if required_match and optional_match:
@@ -157,6 +177,7 @@ def main():
     patterns = load_patterns()
 
     print(f"읽어온 패턴 수: {len(patterns)}")
+    check_patterns(patterns)
 
     test_directions = {
         "노출수": "↓ 하락",
