@@ -1,9 +1,8 @@
-from collections import Counter
 from pathlib import Path
 from openpyxl import load_workbook
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
+EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_TEST.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
 
@@ -59,11 +58,11 @@ def validate_patterns(patterns):
     return problems
 
 
-def load_patterns():
+def load_patterns(excel_path=EXCEL_PATH):
     """엑셀 파일에서 광고 패턴 목록을 읽는다."""
 
     workbook = load_workbook(
-        filename=EXCEL_PATH,
+        filename=excel_path,
         read_only=True,
         data_only=True,
     )
@@ -83,6 +82,7 @@ def load_patterns():
             "패턴ID",
             *REQUIRED_METRICS,
             *OPTIONAL_METRICS,
+            "선택지표 수",
             "진단 유형",
             "인사이트(가설)",
             "AE 추천 실행 업무",
