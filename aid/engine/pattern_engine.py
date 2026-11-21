@@ -206,7 +206,6 @@ def main():
         raise ValueError(f"패턴표에 문제가 있습니다: {problems}")
 
     print(f"읽어온 패턴 수: {len(patterns)}")
-    validate_patterns(patterns)
 
     test_directions = {
         "노출수": "↓ 하락",
@@ -218,18 +217,8 @@ def main():
         "도달수": "↓ 하락",
     }
 
-    # matches = find_patterns(test_directions, patterns)
-    # print(f"\n매칭된 패턴 수: {len(matches)}")
-
     result = diagnose(test_directions, patterns)
     print(result["status"])
-
-    # for pattern in matches[:10]:
-    #     print(f"\n패턴 ID: {pattern['pattern_id']}")
-    #     print(f"진단: {pattern['diagnosis']}")
-    #     print(f"인사이트: {pattern['insight']}")
-    #     print(f"추천 실행 업무: {pattern['recommended_action']}")
-    #     print("선택 지표 조건: " f"{pattern['optional_directions']}")
 
 
 if __name__ == "__main__":
