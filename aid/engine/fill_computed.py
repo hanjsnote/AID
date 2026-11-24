@@ -1,4 +1,6 @@
 from aid.engine.direction import UP, DOWN
+from aid.engine.pattern_engine import REQUIRED_METRICS
+from aid.engine.relations import RELATIONS
 
 
 def infer_missing(relation, directions):
@@ -31,3 +33,29 @@ def infer_missing(relation, directions):
             return target, result_dir
 
     return None
+
+
+def fill_computed_metrics(directions):
+    """빠진 필수 지표 중 추론 가능한 것을 채워(채워진 방향, 채운 지표 목록)을 반환한다."""
+
+    filled = dict(directions)
+    added = []
+
+    changed = True
+    while changed:
+        changed = False
+
+        for relation in RELATIONS:
+            inferred = infer_missing(relation, filled)
+            if inferred is None:
+                continue
+
+            metric, direction = inferred
+            if metric not in REQUIRED_METRICS: 
+                continue
+
+            filled[metric] = direction
+            added.append(metric)
+            changed = True
+
+    return filled, added
