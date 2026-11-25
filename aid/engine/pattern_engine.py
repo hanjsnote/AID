@@ -183,25 +183,3 @@ def diagnose(input_directions, patterns):
         return {"status": "no_match", "input": dict(input_directions)}
 
     return {"status": "matched", "pattern": matches[0]}
-
-
-def main():
-    patterns = load_patterns()
-    problems = validate_patterns(patterns)
-    if problems:
-        raise ValueError(f"패턴표에 문제가 있습니다: {problems}")
-
-    print(f"읽어온 패턴 수: {len(patterns)}")
-
-    test_directions = {
-        "노출수": "↓ 하락",
-        "클릭수": "↓ 하락",
-        "CPC": "↓ 하락",
-        "매체비": "↓ 하락",
-        "CTR": "↓ 하락",
-        "CPM": "↓ 하락",
-        "도달수": "↓ 하락",
-    }
-
-    result = diagnose(test_directions, patterns)
-    print(result["status"])
