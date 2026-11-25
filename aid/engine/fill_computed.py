@@ -1,5 +1,5 @@
 from aid.engine.direction import UP, DOWN
-from aid.engine.pattern_engine import REQUIRED_METRICS
+from aid.engine.metrics import REQUIRED_METRICS
 from aid.engine.relations import RELATIONS
 
 
