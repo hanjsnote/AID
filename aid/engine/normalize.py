@@ -5,9 +5,17 @@ from aid.engine.direction import UP, DOWN
 def validate_normalized(result):
     """LLM이 돌려준 정규화 결과의 모양을 검사한다. 이상하면 ValueError."""
 
+    if not isinstance(result, dict):
+        raise ValueError("결과는 딕셔너리여야 합니다")
+
     for key in ("directions", "unresolved"):
         if key not in result:
             raise ValueError(f"결과에 '{key}' 키가 없습니다")
+
+    if not isinstance(result["directions"], dict):
+        raise ValueError("directions는 딕셔너리여야 합니다")
+    if not isinstance(result["unresolved"], list):
+        raise ValueError("unresolved는 리스트여야 합니다")
 
     allowed = set(REQUIRED_METRICS + OPTIONAL_METRICS)
 

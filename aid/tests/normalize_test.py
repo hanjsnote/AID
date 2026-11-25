@@ -45,3 +45,27 @@ def test_rejects_non_string_unresolved():
     }
     with pytest.raises(ValueError):
         validate_normalized(result)
+
+# 결과 자체가 딕셔너리가 아니면 거부
+def test_rejects_non_dict_result():
+    result = ["클릭수"]
+    with pytest.raises(ValueError):
+        validate_normalized(result)
+
+# directions가 딕셔너리가 아니면 거부
+def test_rejects_non_dict_directions():
+    result = {
+        "directions": ["클릭수"],
+        "unresolved": [],
+    }
+    with pytest.raises(ValueError):
+        validate_normalized(result)
+
+# unresolved가 리스트가 아니면 거부
+def test_rejects_non_list_unresolved():
+    result = {
+        "directions": {},
+        "unresolved": "유입",
+    }
+    with pytest.raises(ValueError):
+        validate_normalized(result)
