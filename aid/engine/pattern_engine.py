@@ -1,27 +1,12 @@
 from pathlib import Path
 from openpyxl import load_workbook
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_TEST.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
 
-REQUIRED_METRICS = [
-    "노출수",
-    "클릭수",
-    "CPC",
-    "매체비",
-    "CTR",
-    "CPM",
-]
-
-OPTIONAL_METRICS = [
-    "도달수",
-    "빈도",
-    "전환수",
-    "CPA",
-    "랜딩페이지 조회수",
-]
 
 def validate_patterns(patterns):
     """패턴표를 점검하고 문제 목록을 반환한다. 정상이면 빈 리스트."""
