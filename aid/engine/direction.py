@@ -1,5 +1,6 @@
 UP = "↑ 상승"
 DOWN = "↓ 하락"
+NOT_INCLUDED = "미포함"
 
 def compute_direction(this_week, last_week):
     """이번 주와 전주 값을 비교해 방향을 반환한다. 같으면 None."""
