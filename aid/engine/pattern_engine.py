@@ -1,6 +1,7 @@
 from pathlib import Path
 from openpyxl import load_workbook
 from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
+from aid.engine.direction import UP, DOWN, NOT_INCLUDED
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_TEST.xlsx"
@@ -12,8 +13,8 @@ def validate_patterns(patterns):
     """패턴표를 점검하고 문제 목록을 반환한다. 정상이면 빈 리스트."""
 
     problems = []
-    required_values = {"↑ 상승", "↓ 하락"}
-    optional_values = required_values | {"미포함"}
+    required_values = {UP, DOWN}
+    optional_values = required_values | {NOT_INCLUDED}
     seen_keys = {}
 
     for p in patterns:
@@ -27,7 +28,7 @@ def validate_patterns(patterns):
             seen_keys[key] = p["pattern_id"]
 
         actual_count = sum(
-            1 for v in p["optional_directions"].values() if v != "미포함"
+            1 for v in p["optional_directions"].values() if v != NOT_INCLUDED
         )
         if p["selected_metric_count"] != actual_count:
             problems.append(
@@ -127,7 +128,7 @@ def find_patterns(input_directions, patterns):
     if missing_metrics:
         raise ValueError(f"필수 지표가 누락되었습니다: {missing_metrics}")
 
-    valid_directions = {"↑ 상승", "↓ 하락"}
+    valid_directions = {UP, DOWN}
 
     invalid_metrics = {
         metric: input_directions[metric]
@@ -151,7 +152,7 @@ def find_patterns(input_directions, patterns):
 
         optional_match = all(
             pattern["optional_directions"][metric]
-            == input_directions.get(metric, "미포함")
+            == input_directions.get(metric, NOT_INCLUDED)
             for metric in OPTIONAL_METRICS
         )
 
@@ -182,29 +183,3 @@ def diagnose(input_directions, patterns):
         return {"status": "no_match", "input": dict(input_directions)}
 
     return {"status": "matched", "pattern": matches[0]}
-
-
-def main():
-    patterns = load_patterns()
-    problems = validate_patterns(patterns)
-    if problems:
-        raise ValueError(f"패턴표에 문제가 있습니다: {problems}")
-
-    print(f"읽어온 패턴 수: {len(patterns)}")
-
-    test_directions = {
-        "노출수": "↓ 하락",
-        "클릭수": "↓ 하락",
-        "CPC": "↓ 하락",
-        "매체비": "↓ 하락",
-        "CTR": "↓ 하락",
-        "CPM": "↓ 하락",
-        "도달수": "↓ 하락",
-    }
-
-    result = diagnose(test_directions, patterns)
-    print(result["status"])
-
-
-if __name__ == "__main__":
-    main()
