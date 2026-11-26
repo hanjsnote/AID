@@ -1,6 +1,6 @@
 import pytest
 from aid.engine.direction import UP, DOWN
-from aid.engine.normalize import validate_normalized
+from aid.engine.normalize_validate import validate_normalized
 
 # directions = LLM이 확실하다고 판단한 지표들의 방향 딕셔너리, unresolved = 모호한 표현등으로 11개 지표중 하나로 정하지 못한 표현 
 # 정상 결과는 예외 없이 통과한다.
