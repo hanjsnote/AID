@@ -1,10 +1,23 @@
+import { useState, type SubmitEvent } from 'react'
 import type { ChatMessage } from './types/chat'
 
 function App() {
-  const messages: ChatMessage[] = [
-    { id: 1, role: 'user', text: '안녕' },
-    { id: 2, role: 'assistant', text: '안녕하세요' },
-  ]
+  const [query, setQuery] = useState('')
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const userText = query.trim()
+    if (!userText) return
+
+    const now = Date.now()
+    setMessages((prev) => [
+      ...prev,
+      { id: now, role: 'user', text: userText },
+      { id: now + 1, role: 'assistant', text: userText },
+    ])
+    setQuery('')
+  }
 
   return (
     <div className="app">
@@ -14,6 +27,10 @@ function App() {
           <strong>{message.role}</strong>: {message.text}
         </div>
       ))}
+      <form onSubmit={handleSubmit}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} />
+        <button type="submit">전송</button>
+      </form>
     </div>
   )
 }
