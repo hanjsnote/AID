@@ -1,7 +1,8 @@
 import pytest
 
 from aid.engine.direction import UP, DOWN
-from aid.llm.normalizer import to_direction, merge_directions
+from aid.llm.normalizer import to_direction, merge_directions, RESPONSE_SCHEMA
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 # "up" 코드값이 상승 상수로 바뀌는지 확인
 def test_converts_up():
@@ -26,6 +27,7 @@ def test_rejects_none():
         to_direction(None)
 
 # 리스트가 딕셔너리로 바뀌고 코드값이 변환되는지 확인
+# directions: 방향이 하나로 확정된 지표, conflicts: 방향이 겹친 지표 이름
 def test_merges_list_into_dict():
     items = [
         {"metric": "클릭수", "direction": "up"},
@@ -95,3 +97,28 @@ def test_merges_empty_list():
 
     assert directions == {}
     assert conflicts == []
+
+# 스키마의 지표 목록은 metrics.py의 11개와 같다
+def test_schema_metric_enum_matches_metrics():
+    item = RESPONSE_SCHEMA["properties"]["directions"]["items"]
+
+    assert item["properties"]["metric"]["enum"] == list(REQUIRED_METRICS + OPTIONAL_METRICS)
+
+# 방향은 코드값 3개만
+def test_schema_direction_enum():
+    item = RESPONSE_SCHEMA["properties"]["directions"]["items"]
+
+    assert item["properties"]["direction"]["enum"] == ["up", "down", "unchanged"]
+
+# 바깥 객체의 strict 규칙
+def test_schema_root_is_strict():
+
+    assert RESPONSE_SCHEMA["additionalProperties"] is False
+    assert set(RESPONSE_SCHEMA["required"]) == {"directions", "unresolved"}
+
+# 항목 객체의 stric 규칙
+def test_schema_item_is_strict():
+    item = RESPONSE_SCHEMA["properties"]["directions"]["items"]
+
+    assert item["additionalProperties"] is False
+    assert set(item["required"]) == {"metric", "direction"}

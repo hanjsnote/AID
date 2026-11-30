@@ -1,4 +1,37 @@
 from aid.engine.direction import UP, DOWN
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
+
+# LLM 응답 틀
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "directions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "metric": {
+                        "type": "string",
+                        "enum": list(REQUIRED_METRICS + OPTIONAL_METRICS),
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["up", "down", "unchanged"],
+                    },
+                },
+                "required": ["metric", "direction"],
+                "additionalProperties": False,
+            },
+        },
+        "unresolved": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+    "required": ["directions", "unresolved"],
+    "additionalProperties": False,
+}
+
 
 def to_direction(code):
     """LLM이 돌려준 방향 코드값을 엔진의 방향 값으로 바꾼다."""
