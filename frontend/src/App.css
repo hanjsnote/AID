@@ -50,6 +50,7 @@ body {
   display: flex;
   flex-direction: column;
   padding-bottom: 24px;
+  justify-content: center;
 }
 
 /* 대화 목록: 남는 높이를 차지하고 넘치면 스크롤 */

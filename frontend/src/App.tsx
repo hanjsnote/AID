@@ -20,6 +20,9 @@ function App() {
     ])
   }
 
+  // 주고받은 메시지가 하나라도 있는지 확인
+  const hasMessages = messages.length > 0
+
   return (
     <div className="app">
       <header className="app-header">
@@ -27,7 +30,7 @@ function App() {
       </header>
       <main className="app-main">
         <div className="chat-layout">
-          <MessageList messages={messages} />
+          {hasMessages && <MessageList messages={messages} />} 
           <ChatInput onSend={handleSend} />
         </div>
       </main>
