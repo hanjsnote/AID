@@ -18,4 +18,4 @@ class ChatResponse(BaseModel):
 @app.post("/api/chat")
 def chat(request: ChatRequest) -> ChatResponse:
     """받은 메시지를 그대로 답장으로 돌려줌"""
-    return ChatResponse(reply=request.message)
+    return ChatResponse(reply=request.message) 
