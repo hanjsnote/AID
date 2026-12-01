@@ -1,0 +1,31 @@
+import { useState } from 'react'
+import type { ChatMessage } from './types/chat'
+import MessageList from './components/MessageList'
+import ChatInput from './components/ChatInput'
+
+// 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
+
+function App() {
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+
+  // 메시지를 전송하면 실행된다.
+  // 사용자의 메시지와 AI의 응답을 대화 목록에 추가한다.
+  const handleSend = (text: string) => {
+    const now = Date.now()
+    setMessages((prev) => [
+      ...prev,
+      { id: now, role: 'user', text: text },
+      { id: now + 1, role: 'assistant', text: text },
+    ])
+  }
+
+  return (
+    <div className="app">
+      <h1>AID</h1>
+      <MessageList messages={messages} />
+      <ChatInput onSend={handleSend} />
+    </div>
+  )
+}
+
+export default App
