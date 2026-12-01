@@ -1,5 +1,8 @@
+import MessageList from './components/MessageList'
 import { useState, type SubmitEvent } from 'react'
 import type { ChatMessage } from './types/chat'
+
+// 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립한다
 
 function App() {
   const [query, setQuery] = useState('')
@@ -22,11 +25,8 @@ function App() {
   return (
     <div className="app">
       <h1>AID</h1>
-      {messages.map((message) => (
-        <div key={message.id}>
-          <strong>{message.role}</strong>: {message.text}
-        </div>
-      ))}
+      <MessageList messages={messages} />
+
       <form onSubmit={handleSubmit}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} />
         <button type="submit">전송</button>
