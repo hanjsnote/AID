@@ -1,12 +1,13 @@
 import type { ChatMessage } from '../types/chat'
 
-// 대화 메시지 목록을 화면에 보여주는 컴포넌트 파일
+// 부모 컴포넌트(App)로부터 전달받는 대화 목록
 
 type MessageListProps = {
   messages: ChatMessage[]
 }
 
-/** 받은 메시지를 순서대로 화면에 그린다 (저장·수정은 하지 않음) */
+// 전달받은 메시지를 순서대로 화면에 표시
+// 메시지를 직접 추가하거나 수정하지 않고 전달받은 내용만 보여주는 역할
 function MessageList(props: MessageListProps) {
   const messages = props.messages
 
