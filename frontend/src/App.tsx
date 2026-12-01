@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import './App.css'
 import type { ChatMessage } from './types/chat'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
@@ -19,11 +20,20 @@ function App() {
     ])
   }
 
+  // 주고받은 메시지가 하나라도 있는지 확인
+  const hasMessages = messages.length > 0
+
   return (
     <div className="app">
-      <h1>AID</h1>
-      <MessageList messages={messages} />
-      <ChatInput onSend={handleSend} />
+      <header className="app-header">
+        <h1>AID</h1>
+      </header>
+      <main className="app-main">
+        <div className="chat-layout">
+          {hasMessages && <MessageList messages={messages} />} 
+          <ChatInput onSend={handleSend} />
+        </div>
+      </main>
     </div>
   )
 }

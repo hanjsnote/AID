@@ -22,8 +22,14 @@ function ChatInput(props: ChatInputProps) {
 
     return (
         <form className="chat-input" onSubmit={handleSubmit}>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} />
-            <button type="submit">전송</button>
+            <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="메시지를 입력하세요"
+            />
+            <button type="submit" className="icon-button" aria-label="전송">
+                ↑
+            </button>
         </form>
     )
 }
