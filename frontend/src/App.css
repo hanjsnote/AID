@@ -89,3 +89,44 @@ body {
   background: #000000;
   color: #ffffff;
 }
+
+/* 입력칸과 전송 버튼 */
+.chat-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 20px;
+  border: 1px solid #dddddd;
+  border-radius: 999px;
+}
+
+/* 입력칸: 테두리를 없애고 남는 너비를 차지 */
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  font-size: 16px;
+}
+
+/* 원형 검정 전송 버튼 */
+.icon-button {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #000000;
+  color: #ffffff;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+/* 마우스를 올리면 살짝 흐리게 */
+.icon-button:hover {
+  opacity: 0.85;
+}
