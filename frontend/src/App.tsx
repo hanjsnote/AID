@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import './App.css'
 import type { ChatMessage } from './types/chat'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
@@ -21,9 +22,15 @@ function App() {
 
   return (
     <div className="app">
-      <h1>AID</h1>
-      <MessageList messages={messages} />
-      <ChatInput onSend={handleSend} />
+      <header className="app-header">
+        <h1>AID</h1>
+      </header>
+      <main className="app-main">
+        <div className="chat-layout">
+          <MessageList messages={messages} />
+          <ChatInput onSend={handleSend} />
+        </div>
+      </main>
     </div>
   )
 }
