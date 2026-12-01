@@ -14,8 +14,8 @@ function MessageList(props: MessageListProps) {
   return (
     <div className="chat-messages">
       {messages.map((message) => (
-        <div key={message.id}>
-          <strong>{message.role}</strong>: {message.text}
+        <div key={message.id} className={'chat-message chat-message-${message.role}'}>
+          <div className="chat-message-bubble">{message.text}</div>
         </div>
       ))}
     </div>

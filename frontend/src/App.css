@@ -58,3 +58,34 @@ body {
   overflow-y: auto;
   padding-bottom: 16px;
 }
+
+/* 메시지 한 줄: 메시지 사이 간격과 글자 크기 */
+.chat-message {
+  margin-bottom: 24px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* 사용자 메시지는 오른쪽 정렬 */
+.chat-message-user {
+  text-align: right;
+}
+
+/* 말풍선: 글자 길이에 맞는 둥근 상자 */
+.chat-message-bubble {
+  display: inline-block;
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: #f5f5f5;
+  color: #111111;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 사용자 말풍선은 검정 배경에 흰 글자 */
+.chat-message-user .chat-message-bubble {
+  background: #000000;
+  color: #ffffff;
+}
