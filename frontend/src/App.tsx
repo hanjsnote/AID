@@ -13,23 +13,43 @@ function App() {
   // 서버 답장을 상태 저장
   const [isLoading, setIsLoading] = useState(false)
 
-  // 메시지를 전송하면 실행된다.
-  // 사용자의 메시지를 먼저 화면에 추가하고, 서버에서 받은 답장을 이어서 추가한다.
-  const handleSend = async (text: string) => {
-    const now = Date.now()
-    setMessages((prev) => [...prev, { id: now, role: 'user', text: text }])
+  // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
+  const requestReply = async (text: string) => {
     setIsLoading(true)
 
     try {
       const reply = await sendChat(text)
-      setMessages((prev) => [...prev, { id: now + 1, role: 'assistant', text: reply }])
+      setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', text: reply }])
     } catch {
       setMessages((prev) => [
-        ...prev, { id: now + 1, role: 'assistant', text: '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.' },
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.',
+          isError: true,
+        },
       ])
     } finally {
       setIsLoading(false)
     }
+  }
+
+  // 메시지를 전송하면 실행된다.
+  // 사용자의 메시지를 먼저 화면에 추가하고, 서버에서 받은 답장을 이어서 추가한다.
+  const handleSend = async (text: string) => {
+    setMessages((prev) => [...prev, { id: Date.now(), role: 'user', text: text }])
+    await requestReply(text)
+  }
+
+  // 다시 시도 버튼을 누루면 실행
+  const handleRetry = async (errorId: number) => {
+    const errorIndex = messages.findIndex((message) => message.id === errorId)
+    const question = messages[errorIndex - 1]
+    if (!question) return
+
+    setMessages((prev) => prev.filter((message) => message.id !== errorId))
+    await requestReply(question.text)
   }
 
   // 주고받은 메시지가 하나라도 있는지 확인
@@ -42,7 +62,7 @@ function App() {
       </header>
       <main className="app-main">
         <div className="chat-layout">
-          {hasMessages && <MessageList messages={messages} />}
+          {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
           <ChatInput onSend={handleSend} isLoading={isLoading} />
         </div>
       </main>
