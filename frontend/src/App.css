@@ -131,3 +131,9 @@ body {
 .icon-button:hover {
   opacity: 0.85;
 }
+
+/* 전송 중에는 버튼을 흐리게 표시 */
+.icon-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed
+}
