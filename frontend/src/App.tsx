@@ -3,14 +3,14 @@ import './App.css'
 import type { ChatMessage } from './types/chat'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { sendChat } from './api/chat'
+import { sendChat } from './api/chatApi'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
 function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
 
-  // 서버 답장을 상태 저장
+  // 답장을 기다리는 중인지 저장
   const [isLoading, setIsLoading] = useState(false)
 
   // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
@@ -42,7 +42,7 @@ function App() {
     await requestReply(text)
   }
 
-  // 다시 시도 버튼을 누루면 실행
+  // 다시 시도 버튼을 누르면 실패한 질문을 서버에 다시 요청
   const handleRetry = async (errorId: number) => {
     const errorIndex = messages.findIndex((message) => message.id === errorId)
     const question = messages[errorIndex - 1]
