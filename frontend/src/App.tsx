@@ -3,7 +3,8 @@ import './App.css'
 import type { ChatMessage } from './types/chat'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { sendChat } from './api/chatApi'
+import { checkPassword, sendChat, UnauthorizedError } from './api/chatApi'
+import PasswordForm from './components/PasswordForm'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -13,22 +14,56 @@ function App() {
   // 답장을 기다리는 중인지 저장
   const [isLoading, setIsLoading] = useState(false)
 
+  // 비밀번호 저장, 처음에는 sessionStorage에 남은 값을 읽음
+  const [password, setPassword] = useState(() => sessionStorage.getItem('appPassword') ?? '')
+
+  // 비밀번호 입력 화면에 보여줄 안내 문구
+  const [passwordError, setPasswordError] = useState('')
+
+  // 입력한 비밀번호를 서버에 확인하고, 맞으면 저장한 뒤 채팅 화면으로 전환
+  const handlePasswordSubmit = async (value: string) => {
+    setPasswordError('')
+
+    // 헤더에 담을 수 없는 글자(한글 등)와 공백은 미리 안내
+    if (!/^[\x21-\x7e]+$/.test(value)) {
+      setPasswordError('영문, 숫자, 기호만 입력해 주세요.')
+      return
+    }
+
+    try {
+      await checkPassword(value)
+      sessionStorage.setItem('appPassword', value)
+      setPassword(value)
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        setPasswordError('비밀번호가 틀렸어요.')
+      } else {
+        setPasswordError('확인하지 못했어요. 잠시 후 다시 시도해 주세요.')
+      }
+    }
+  }
+
   // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
   const requestReply = async (text: string) => {
     setIsLoading(true)
 
     try {
-      const reply = await sendChat(text)
+      const reply = await sendChat(text, password)
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', text: reply }])
-    } catch {
+    } catch (error) {
+      let errorText = '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.'
+
+      // 비밀번호가 틀리면 저장한 값을 지우고 입력 화면으로 전환
+      if (error instanceof UnauthorizedError) {
+        sessionStorage.removeItem('appPassword')
+        setPassword('')
+        setPasswordError('비밀번호가 틀렸어요. 다시 입력해 주세요.')
+        errorText = '비밀번호 확인이 필요했어요. 다시 시도해 주세요.'
+      }
+
       setMessages((prev) => [
         ...prev,
-        {
-          id: Date.now() + 1,
-          role: 'assistant',
-          text: '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.',
-          isError: true,
-        },
+        { id: Date.now() + 1, role: 'assistant', text: errorText, isError: true },
       ])
     } finally {
       setIsLoading(false)
@@ -61,11 +96,15 @@ function App() {
         <h1>AID</h1>
       </header>
       <main className="app-main">
-        <div className="chat-layout">
-          {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
-          <ChatInput onSend={handleSend} isLoading={isLoading} />
-        </div>
-      </main>
+        {password ? (
+          <div className="chat-layout">
+            {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
+            <ChatInput onSend={handleSend} isLoading={isLoading} />
+          </div>
+        ) : (
+          <PasswordForm onSubmit={handlePasswordSubmit} errorMessage={passwordError} />
+        )}
+      </main> 
     </div>
   )
 }
