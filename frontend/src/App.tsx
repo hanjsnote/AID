@@ -3,10 +3,20 @@ import './App.css'
 import type { ChatMessage } from './types/chat'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { checkPassword, sendChat, UnauthorizedError } from './api/chatApi'
+import { checkPassword, LockedError, sendChat, UnauthorizedError } from './api/chatApi'
 import PasswordForm from './components/PasswordForm'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
+
+// 비밀번호 관련 에러를 화면에 보여줄 문구로 바꿈
+function toPasswordMessage(error: UnauthorizedError | LockedError): string {
+  if (error instanceof LockedError) {
+    const minutes = Math.ceil(error.retryAfter / 60)
+    return `시도 횟수를 넘었어요. 약 ${minutes}분 뒤에 다시 시도해 주세요.`
+  }
+
+  return `비밀번호가 틀렸어요. ${error.remaining}번 남음`
+}
 
 function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -35,8 +45,8 @@ function App() {
       sessionStorage.setItem('appPassword', value)
       setPassword(value)
     } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        setPasswordError('비밀번호가 틀렸어요.')
+      if (error instanceof UnauthorizedError || error instanceof LockedError) {
+        setPasswordError(toPasswordMessage(error))
       } else {
         setPasswordError('확인하지 못했어요. 잠시 후 다시 시도해 주세요.')
       }
@@ -54,10 +64,10 @@ function App() {
       let errorText = '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.'
 
       // 비밀번호가 틀리면 저장한 값을 지우고 입력 화면으로 전환
-      if (error instanceof UnauthorizedError) {
+      if (error instanceof UnauthorizedError || error instanceof LockedError) {
         sessionStorage.removeItem('appPassword')
         setPassword('')
-        setPasswordError('비밀번호가 틀렸어요. 다시 입력해 주세요.')
+        setPasswordError(toPasswordMessage(error))
         errorText = '비밀번호 확인이 필요했어요. 다시 시도해 주세요.'
       }
 

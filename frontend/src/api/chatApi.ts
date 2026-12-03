@@ -6,12 +6,35 @@ type ChatResponse = {
 }
 
 // 비밀번호가 틀렸을 때(401) 에러
-export class UnauthorizedError extends Error {}
+export class UnauthorizedError extends Error {
+  remaining: number
+
+  constructor(remaining: number) {
+    super('비밀번호가 틀림')
+    this.remaining = remaining
+  }
+}
+
+// 시도 횟수를 넘겨 제한됐을 때(429) 에러
+export class LockedError extends Error {
+  retryAfter: number
+
+  constructor(retryAfter: number) {
+    super('비밀번호 시도 제한')
+    this.retryAfter = retryAfter
+  }
+}
 
 // 응답이 실패면 상태 코드에 맞는 에러를 던짐
-function throwIfFailed(response: Response): void {
+async function throwIfFailed(response: Response): Promise<void> {
   if (response.status === 401) {
-    throw new UnauthorizedError('비밀번호가 틀림')
+    const data = await response.json()
+    throw new UnauthorizedError(data.detail.remaining)
+  }
+
+  if (response.status === 429) {
+    const data = await response.json()
+    throw new LockedError(data.detail.retryAfter)
   }
 
   if (!response.ok) {
@@ -30,7 +53,7 @@ export async function sendChat(message: string, password: string): Promise<strin
     body: JSON.stringify({ message }),
   })
 
-  throwIfFailed(response)
+  await throwIfFailed(response)
 
   const data: ChatResponse = await response.json()
   return data.reply
@@ -43,5 +66,5 @@ export async function checkPassword(password: string): Promise<void> {
     headers: { 'X-App-Password': password },
   })
 
-  throwIfFailed(response)
+  await throwIfFailed(response)
 }
