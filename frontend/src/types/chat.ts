@@ -5,4 +5,6 @@ export type ChatMessage = {
     id: number
     role: 'user' | 'assistant'
     text: string
+    // 서버 응답을 받지 못했을 때의 안내 메시지인지 표시
+    isError?: boolean
 }

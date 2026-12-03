@@ -4,6 +4,7 @@ import { useState, type SubmitEvent } from 'react'
 
 type ChatInputProps = {
     onSend: (text: string) => void
+    isLoading: boolean
 }
 
 // 입력창과 전송 버튼 생성
@@ -14,7 +15,7 @@ function ChatInput(props: ChatInputProps) {
     const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
         e.preventDefault()
         const userText = query.trim()
-        if (!userText) return
+        if (!userText || props.isLoading) return
 
         props.onSend(userText)
         setQuery('')
@@ -27,7 +28,7 @@ function ChatInput(props: ChatInputProps) {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="메시지를 입력하세요"
             />
-            <button type="submit" className="icon-button" aria-label="전송">
+            <button type="submit" className="icon-button" aria-label="전송" disabled={props.isLoading}>
                 ↑
             </button>
         </form>

@@ -131,3 +131,21 @@ body {
 .icon-button:hover {
   opacity: 0.85;
 }
+
+/* 전송 중에는 버튼을 흐리게 표시 */
+.icon-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed
+}
+
+.retry-button {
+  display: block;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
