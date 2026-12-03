@@ -36,3 +36,8 @@ def chat(request: ChatRequest, x_app_password: str = Header(default="")) -> Chat
     """비밀번호를 확인한 뒤 받은 메시지를 그대로 답장으로 돌려줌"""
     check_password(x_app_password)
     return ChatResponse(reply=request.message)
+
+@app.post("/api/auth", status_code=204)
+def auth(x_app_password: str = Header(default="")) -> None:
+    """비밀번호가 맞는지만 확인"""
+    check_password(x_app_password)

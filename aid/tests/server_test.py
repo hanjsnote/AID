@@ -53,3 +53,19 @@ def test_chat_password_not_configured(monkeypatch):
     )
 
     assert response.status_code == 500
+
+# 맞는 비밀번호면 204
+def test_auth_success(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "test-password")
+
+    response = client.post("/api/auth", headers={"X-App-Password": "test-password"})
+
+    assert response.status_code == 204
+
+# 틀린 비밀번호면 401
+def test_auth_wrong_password(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "test-password")
+
+    response = client.post("/api/auth", headers={"X-App-Password": "wrong"})
+
+    assert response.status_code == 401
