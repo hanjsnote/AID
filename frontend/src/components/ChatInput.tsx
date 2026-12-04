@@ -24,6 +24,7 @@ function ChatInput(props: ChatInputProps) {
     return (
         <form className="chat-input" onSubmit={handleSubmit}>
             <input
+                maxLength={8000}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="메시지를 입력하세요"

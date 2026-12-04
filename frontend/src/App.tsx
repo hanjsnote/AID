@@ -5,6 +5,7 @@ import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
 import { checkPassword, LockedError, sendChat, UnauthorizedError } from './api/chatApi'
 import PasswordForm from './components/PasswordForm'
+import type { ApiMessage } from './api/chatApi'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -16,6 +17,16 @@ function toPasswordMessage(error: UnauthorizedError | LockedError): string {
   }
 
   return `비밀번호가 틀렸어요. ${error.remaining}번 남음`
+}
+
+// 화면의 대화 목록에서 에러 안내를 빼고 서버에 보낼 모양으로 바꿈
+function toApiMessages(messages: ChatMessage[]): ApiMessage[] {
+  return messages
+    .filter((message) => !message.isError)
+    .map((message) => ({
+      role: message.role,
+      content: message.role === 'assistant' ? message.text.slice(0, 8000) : message.text, // 앞 8,000 글자까지
+    }))
 }
 
 function App() {
@@ -54,11 +65,11 @@ function App() {
   }
 
   // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
-  const requestReply = async (text: string) => {
+  const requestReply = async (history: ChatMessage[]) => {
     setIsLoading(true)
 
     try {
-      const reply = await sendChat(text, password)
+      const reply = await sendChat(toApiMessages(history), password)
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', text: reply }])
     } catch (error) {
       let errorText = '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.'
@@ -83,9 +94,10 @@ function App() {
   // 메시지를 전송하면 실행된다.
   // 사용자의 메시지를 먼저 화면에 추가하고, 서버에서 받은 답장을 이어서 추가한다.
   const handleSend = async (text: string) => {
-    setMessages((prev) => [...prev, { id: Date.now(), role: 'user', text: text }])
-    await requestReply(text)
-  }
+  const userMessage: ChatMessage = { id: Date.now(), role: 'user', text }
+  setMessages((prev) => [...prev, userMessage])
+  await requestReply([...messages, userMessage])
+}
 
   // 다시 시도 버튼을 누르면 실패한 질문을 서버에 다시 요청
   const handleRetry = async (errorId: number) => {
@@ -94,7 +106,7 @@ function App() {
     if (!question) return
 
     setMessages((prev) => prev.filter((message) => message.id !== errorId))
-    await requestReply(question.text)
+    await requestReply(messages.slice(0, errorIndex)) // 에러 말풍선 앞까지만
   }
 
   // 주고받은 메시지가 하나라도 있는지 확인

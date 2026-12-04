@@ -5,6 +5,12 @@ type ChatResponse = {
   reply: string
 }
 
+// 서버에 보내는 대화 한 줄의 모양
+export type ApiMessage = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 // 비밀번호가 틀렸을 때(401) 에러
 export class UnauthorizedError extends Error {
   remaining: number
@@ -42,15 +48,15 @@ async function throwIfFailed(response: Response): Promise<void> {
   }
 }
 
-// 메시지를 서버에 보내고 AI의 답장 글을 받아옴
-export async function sendChat(message: string, password: string): Promise<string> {
+// 대화 목록을 서버에 보내고 AI의 답장 글을 받아옴
+export async function sendChat(messages: ApiMessage[], password: string): Promise<string> {
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-App-Password': password,
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ messages }),
   })
 
   await throwIfFailed(response)
