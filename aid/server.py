@@ -4,8 +4,10 @@ import secrets
 import threading
 import time
 
+from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
@@ -16,6 +18,7 @@ app = FastAPI()
 
 MAX_ATTEMPTS = 10
 LOCK_SECONDS = 20 * 60
+DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 failed_counts: dict[str, int] = {}
 locked_until: dict[str, float] = {}
@@ -69,9 +72,6 @@ def check_password(password: str, ip: str) -> None:
 
         failed_counts[ip] = count
         raise HTTPException(status_code=401, detail={"remaining": MAX_ATTEMPTS - count})
-    
-    if not secrets.compare_digest(password.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="비밀번호가 틀림")
 
 @app.post("/api/chat")
 def chat(request: ChatRequest, http_request: Request, x_app_password: str = Header(default="")) -> ChatResponse:
@@ -83,3 +83,7 @@ def chat(request: ChatRequest, http_request: Request, x_app_password: str = Head
 def auth(http_request: Request, x_app_password: str = Header(default="")) -> None:
     """비밀번호가 맞는지만 확인"""
     check_password(x_app_password, get_client_ip(http_request))
+
+# 빌드한 화면 파일이 있으면 "/" 주소에서 제공
+if DIST_DIR.exists():
+    app.mount("/", StaticFiles(directory=DIST_DIR, html=True), name="frontend")
