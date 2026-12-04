@@ -35,7 +35,10 @@ class ChatResponse(BaseModel):
     reply: str
 
 def get_client_ip(request: Request) -> str:
-    """요청을 보낸 접속자의 IP를 꺼냄"""
+    """접속자의 IP를 꺼냄 (배포 서버에서는 Cloudflare가 넣어 주는 값을 사용)"""
+    cloudflare_ip = request.headers.get("cf-connecting-ip")
+    if cloudflare_ip:
+        return cloudflare_ip
     if request.client is None:
         return "unknown"
     return request.client.host
