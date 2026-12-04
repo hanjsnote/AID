@@ -3,12 +3,17 @@ import os
 import secrets
 import threading
 import time
+import logging
 
+from typing import Literal
+from openai import OpenAIError
 from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from aid.llm.chat import generate_reply
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
 
@@ -19,15 +24,24 @@ app = FastAPI()
 MAX_ATTEMPTS = 10
 LOCK_SECONDS = 20 * 60
 DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+MAX_HISTORY = 20
+MAX_CONTENT_LENGTH = 8000
 
+logger = logging.getLogger(__name__)
 failed_counts: dict[str, int] = {}
 locked_until: dict[str, float] = {}
 attempts_lock = threading.Lock()
 
+class Message(BaseModel):
+    """대화 한 줄 (누가 무슨 말을 했는지)"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=MAX_CONTENT_LENGTH)
+
 class ChatRequest(BaseModel):
     """프론트가 보내는 요청 데이터"""
 
-    message: str
+    messages: list[Message] = Field(min_length=1)
 
 class ChatResponse(BaseModel):
     """서버가 돌려주는 응답 데이터"""
@@ -78,9 +92,18 @@ def check_password(password: str, ip: str) -> None:
 
 @app.post("/api/chat")
 def chat(request: ChatRequest, http_request: Request, x_app_password: str = Header(default="")) -> ChatResponse:
-    """비밀번호를 확인한 뒤 받은 메시지를 그대로 답장으로 돌려줌"""
+    """비밀번호를 확인한 뒤 최근 대화를 보내 AI 답변을 돌려줌"""
     check_password(x_app_password, get_client_ip(http_request))
-    return ChatResponse(reply=request.message)
+    recent = request.messages[-MAX_HISTORY:]
+    history = [message.model_dump() for message in recent]
+
+    try:
+        reply = generate_reply(history)
+    except OpenAIError as error:
+        logger.error("OpenAI 호출 실패: %s", type(error).__name__)
+        raise HTTPException(status_code=502, detail="AI 답변 생성 실패")
+
+    return ChatResponse(reply=reply)
 
 @app.post("/api/auth", status_code=204)
 def auth(http_request: Request, x_app_password: str = Header(default="")) -> None:
