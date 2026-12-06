@@ -1,6 +1,7 @@
-from aid.engine.chat_flow import plan_reply
+from aid.engine.chat_flow import plan_reply, format_directions
 from aid.engine.direction import UP, DOWN
 from aid.engine.metrics import REQUIRED_METRICS
+
 
 # 추출 결과를 보고 챗봇이 다음에 무엇을 할지 정하는 규칙을 확인하는 파일
 
@@ -92,3 +93,34 @@ def test_plan_reply_holds_when_optional_unchanged():
     result = plan_reply(make_extracted(directions=directions))
 
     assert result == {"action": "hold_unchanged", "unchanged_metrics": ["전환수"]}
+
+
+# 이해한 지표 방향이 한 줄씩 문장으로 만들어지는지 확인
+def test_format_directions_lists_each_metric():
+    result = format_directions({"노출수": UP, "클릭수": DOWN})
+
+    assert result == "- 노출수: ↑ 상승\n- 클릭수: ↓ 하락"
+
+# 변동 없음(None)이 "변동 없음" 글자로 나오는지 확인
+def test_format_directions_shows_unchanged():
+    result = format_directions({"CPC": None})
+
+    assert result == "- CPC: 변동 없음"
+
+# 입력 순서가 달라도 필수 지표 순서로 나오는지 확인
+def test_format_directions_keeps_metric_order():
+    result = format_directions({"CTR": UP, "노출수": DOWN})
+
+    assert result == "- 노출수: ↓ 하락\n- CTR: ↑ 상승"
+
+# 선택 지표가 필수 지표 뒤에 나오는지 확인
+def test_format_directions_puts_optional_last():
+    result = format_directions({"전환수": DOWN, "노출수": UP})
+
+    assert result == "- 노출수: ↑ 상승\n- 전환수: ↓ 하락"
+
+# 지표가 없으면 빈 문장이 나오는지 확인
+def test_format_directions_empty():
+    result = format_directions({})
+
+    assert result == ""

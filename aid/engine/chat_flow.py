@@ -1,4 +1,4 @@
-from aid.engine.metrics import REQUIRED_METRICS
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 # 추출 결과를 보고 챗봇이 다음에 무엇을 할지 정하는 파일
 
@@ -36,3 +36,19 @@ def plan_reply(extracted):
         return {"action": "hold_unchanged", "unchanged_metrics": unchanged_metrics}
 
     return {"action": "diagnose"}
+
+
+def format_directions(directions):
+    """이해한 지표 방향을 한 줄씩 보여 주는 문장을 만든다"""
+
+    lines = []
+
+    for metric in [*REQUIRED_METRICS, *OPTIONAL_METRICS]:
+        if metric not in directions:
+            continue
+
+        direction = directions[metric]
+        text = "변동 없음" if direction is None else direction
+        lines.append(f"- {metric}: {text}")
+
+    return "\n".join(lines)
