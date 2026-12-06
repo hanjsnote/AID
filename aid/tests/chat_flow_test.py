@@ -1,9 +1,14 @@
-from aid.engine.chat_flow import plan_reply, format_directions
+from aid.engine.chat_flow import plan_reply, format_directions, build_message
 from aid.engine.direction import UP, DOWN
 from aid.engine.metrics import REQUIRED_METRICS
 
 
 # 추출 결과를 보고 챗봇이 다음에 무엇을 할지 정하는 규칙을 확인하는 파일
+
+# ask_conflicts: 어느 지표가 상충되는지 알려 주고 어느 쪽이 맞는지 묻기
+# ask_unresolved: 이해 못 한 표현을 보여 주고 방향을 묻기
+# ask_missing: 빠진 필수 지표를 알려 주고 변동을 묻기
+# hold_unchanged: 변동 없는 지표 때문에 진단을 보류한다고 알려 주기
 
 
 def make_extracted(directions=None, unresolved=None, conflicts=None):
@@ -124,3 +129,53 @@ def test_format_directions_empty():
     result = format_directions({})
 
     assert result == ""
+
+# 상충된 지표를 되묻는 문장에 해당 지표 이름이 들어 있는지 확인
+def test_build_message_ask_conflicts_mentions_metric():
+    plan = {"action": "ask_conflicts", "conflicts": ["클릭수"]}
+
+    result = build_message(plan, {})
+
+    assert "클릭수" in result
+
+# 해석 못 한 표현이 되묻는 문장에 그대로 들어 있는지 확인
+def test_build_message_ask_unresolved_mentions_expression():
+    plan = {"action": "ask_unresolved", "unresolved": ["노출이 좀 그렇다"]}
+
+    result = build_message(plan, {})
+
+    assert "노출이 좀 그렇다" in result
+
+# 빠진 필수 지표가 모두 문장에 들어 있는지 확인
+def test_build_message_ask_missing_mentions_all_missing():
+    plan = {"action": "ask_missing", "missing_metrics": ["CPM", "CTR"]}
+
+    result = build_message(plan, {})
+
+    assert "CPM" in result
+    assert "CTR" in result
+
+# 변동 없는 지표 이름이 보류 안내에 들어 있는지 확인
+def test_build_message_hold_unchanged_mentions_metric():
+    plan = {"action": "hold_unchanged", "unchanged_metrics": ["CPC"]}
+
+    result = build_message(plan, {})
+
+    assert "CPC" in result
+
+# 이해한 지표 방향이 문장 끝에 붙는지 확인
+def test_build_message_shows_understood_directions():
+    plan = {"action": "ask_missing", "missing_metrics": ["CPM"]}
+
+    result = build_message(plan, {"노출수": UP})
+
+    assert "이해한 지표" in result
+    assert "- 노출수: ↑ 상승" in result
+
+# 이해한 지표가 없으면 그 부분을 붙이지 않는지 확인
+def test_build_message_hides_understood_when_empty():
+    plan = {"action": "ask_unresolved", "unresolved": ["애매함"]}
+
+    result = build_message(plan, {})
+
+    assert "이해한 지표" not in result

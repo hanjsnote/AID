@@ -52,3 +52,29 @@ def format_directions(directions):
         lines.append(f"- {metric}: {text}")
 
     return "\n".join(lines)
+
+def build_message(plan, directions):
+    """행동별 안내 문장을 만들고, 이해한 지표를 뒤에 붙인다"""
+
+    action = plan["action"]
+
+    if action == "ask_conflicts":
+        metrics = ", ".join(plan["conflicts"])
+        message = f"같은 지표를 서로 다르게 말씀하셨어요: {metrics}. 어느 쪽이 맞는지 알려 주세요."
+    elif action == "ask_unresolved":
+        expressions = ", ".join(plan["unresolved"])
+        message = f"이해하지 못한 표현이 있어요: {expressions}. 어떤 지표가 올랐는지 내렸는지 알려 주세요."
+    elif action == "ask_missing":
+        metrics = ", ".join(plan["missing_metrics"])
+        message = f"진단에 필요한 지표가 빠졌어요: {metrics}. 전주 대비 올랐는지 내렸는지 알려 주세요."
+    elif action == "hold_unchanged":
+        metrics = ", ".join(plan["unchanged_metrics"])
+        message = f"변동이 없는 지표가 있어 진단을 보류했어요: {metrics}."
+    else:
+        raise ValueError(f"안내 문장이 없는 행동입니다: {action}")
+
+    if directions:
+        message += "\n\n이해한 지표:\n" + format_directions(directions)
+
+    return message
+
