@@ -53,7 +53,7 @@ def format_directions(directions):
 
     return "\n".join(lines)
 
-def build_message(plan, directions):
+def build_message(plan, directions, diagnosis_result=None):
     """행동별 안내 문장을 만들고, 이해한 지표를 뒤에 붙인다"""
 
     action = plan["action"]
@@ -70,6 +70,10 @@ def build_message(plan, directions):
     elif action == "hold_unchanged":
         metrics = ", ".join(plan["unchanged_metrics"])
         message = f"변동이 없는 지표가 있어 진단을 보류했어요: {metrics}."
+    elif action == "diagnose":
+        if diagnosis_result is None:
+            raise ValueError("진단 행동에는 진단 결과가 필요합니다")
+        message = format_diagnosis(diagnosis_result)
     else:
         raise ValueError(f"안내 문장이 없는 행동입니다: {action}")
 
@@ -78,3 +82,22 @@ def build_message(plan, directions):
 
     return message
 
+def format_diagnosis(diagnosis_result):
+    """패턴 조회 결과를 사용자에게 보여 줄 문장으로 만든다"""
+
+    status = diagnosis_result["status"]
+
+    if status == "matched":
+        pattern = diagnosis_result["pattern"]
+        return (
+            f"패턴 {pattern['pattern_id']}\n"
+            f"- 진단: {pattern['diagnosis']}\n"
+            f"- 인사이트(가설): {pattern['insight']}\n"
+            f"- 추천 실행: {pattern['recommended_action']}\n"
+            f"- 검증 지표: {pattern['validation_metric']}"
+        )
+
+    if status == "no_match":
+        return "패턴표에 없는 조합이에요. 관리자에게 문의해 주세요."
+
+    raise ValueError(f"문장을 만들 수 없는 진단 상태입니다: {status}")

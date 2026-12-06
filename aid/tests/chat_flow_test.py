@@ -1,4 +1,6 @@
-from aid.engine.chat_flow import plan_reply, format_directions, build_message
+import pytest
+
+from aid.engine.chat_flow import plan_reply, format_directions, build_message, format_diagnosis
 from aid.engine.direction import UP, DOWN
 from aid.engine.metrics import REQUIRED_METRICS
 
@@ -23,6 +25,16 @@ def make_extracted(directions=None, unresolved=None, conflicts=None):
 def all_required(direction=UP):
     """필수 지표 6개를 모두 같은 방향으로 채운 딕셔너리를 만든다"""
     return {metric: direction for metric in REQUIRED_METRICS}
+
+def make_pattern():
+    """테스트용 가짜 패턴을 만든다 (실제 패턴표 내용은 쓰지 않는다)"""
+    return {
+        "pattern_id": "T-0001",
+        "diagnosis": "테스트 진단",
+        "insight": "테스트 인사이트",
+        "recommended_action": "테스트 실행",
+        "validation_metric": "테스트 검증",
+    }
 
 
 # 지표를 하나도 말하지 않았으면 일반 대화로 넘기는지 확인
@@ -179,3 +191,49 @@ def test_build_message_hides_understood_when_empty():
     result = build_message(plan, {})
 
     assert "이해한 지표" not in result
+
+
+# 패턴이 매칭되면 패턴ID, 진단, 인사잍트, 추천 실행, 검증 지표가 모두 문장에 들어 있는지 확인
+def test_format_diagnosis_matched_shows_all_fields():
+    diagnosis_result = {"status": "matched", "pattern": make_pattern()}
+
+    result = format_diagnosis(diagnosis_result)
+
+    assert "T-0001" in result
+    assert "테스트 진단" in result
+    assert "테스트 인사이트" in result
+    assert "테스트 실행" in result
+    assert "테스트 검증" in result
+
+# 패턴표에 없는 조합이면 관리자 문의 안내가 나오는지 확인
+def test_format_diagnosis_no_match_asks_admin():
+    diagnosis_result = {"status": "no_match", "input": {}}
+
+    result = format_diagnosis(diagnosis_result)
+
+    assert "관리자" in result
+
+# 지표가 부족한 상태는 문장을 만들지 않고 에러를 내는지 확인
+def test_format_diagnosis_rejects_insufficient():
+    diagnosis_result = {"status": "insufficient", "missing_metrics": ["CPM"]}
+
+    with pytest.raises(ValueError): 
+        format_diagnosis(diagnosis_result)
+
+# 진단 행동이면 진단 결과 문장과 이해한 지표가 같이 나오는지 확인
+def test_build_message_diagnose_includes_result():
+    plan = {"action": "diagnose"}
+    directions = {"노출수": UP}
+    diagnosis_result = {"status": "matched", "pattern": make_pattern()}
+
+    result = build_message(plan, directions, diagnosis_result)
+
+    assert "테스트 진단" in result
+    assert "이해한 지표" in result
+
+# 진단 행동인데 진단 결과를 안 주면 에러를 내는지 확인
+def test_build_message_diagnose_requires_result():
+    plan = {"action": "diagnose"}
+
+    with pytest.raises(ValueError):
+        build_message(plan, {})
