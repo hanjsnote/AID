@@ -4,7 +4,7 @@ from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 from aid.engine.direction import UP, DOWN, NOT_INCLUDED
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_TEST.xlsx"
+EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
 
