@@ -1,6 +1,10 @@
+import pytest
+
 from fastapi.testclient import TestClient
 from openai import OpenAIError
 from aid.server import app
+from aid.engine.direction import UP, NOT_INCLUDED
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 client = TestClient(app)
 
@@ -139,6 +143,67 @@ def test_auth_wrong_password(monkeypatch):
     response = client.post("/api/auth", headers={"X-App-Password": "wrong"})
 
     assert response.status_code == 401
+
+
+# /api/chat 연결
+# 지표를 일부만 말하면 GPT 대화 대신 빠진 지표를 되묻는지 확인
+def test_chat_asks_missing_metrics(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "test-password")
+
+    def fake_extract_directions(client, messages):
+        return {"directions": {"클릭수": "↑ 상승"}, "unresolved": [], "conflicts": []}
+
+    monkeypatch.setattr("aid.server.OpenAI", lambda: None)
+    monkeypatch.setattr("aid.server.extract_directions", fake_extract_directions)
+
+    response = client.post(
+        "/api/chat",
+        json=BODY,
+        headers={"X-App-Password": "test-password"},
+    )
+
+    assert response.status_code == 200
+    assert "빠졌어요" in response.json()["reply"]
+    assert "노출수" in response.json()["reply"]
+
+# 모든 테스트에서 지표 추출을 가짜로 바꿔 실제 호출을 막음 (기본은 지표 없음)
+@pytest.fixture(autouse=True)
+def fake_extractor(monkeypatch):
+    monkeypatch.setattr("aid.server.OpenAI", lambda: None)
+    monkeypatch.setattr(
+        "aid.server.extract_directions",
+        lambda client, messages: {"directions": {}, "unresolved": [], "conflicts": []},
+    )
+
+# 필수 6개를 모두 말하면 패턴을 찾아 진단 결과를 답하는지 확인
+def test_chat_returns_diagnosis(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "test-password")
+    directions = {metric: UP for metric in REQUIRED_METRICS}
+    pattern = {
+        "pattern_id": "T-0001",
+        "required_directions": directions,
+        "optional_directions": {metric: NOT_INCLUDED for metric in OPTIONAL_METRICS},
+        "diagnosis": "테스트 진단",
+        "insight": "테스트 인사이트",
+        "recommended_action": "테스트 실행",
+        "validation_metric": "테스트 검증",
+    }
+
+    monkeypatch.setattr(
+        "aid.server.extract_directions",
+        lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": []},
+    )
+    monkeypatch.setattr("aid.server.get_patterns", lambda: [pattern])
+
+    response = client.post(
+        "/api/chat",
+        json=BODY,
+        headers={"X-App-Password": "test-password"},
+    )
+
+    assert response.status_code == 200
+    assert "T-0001" in response.json()["reply"]
+    assert "테스트 진단" in response.json()["reply"]
 
 
 
