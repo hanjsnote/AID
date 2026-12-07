@@ -1,0 +1,104 @@
+import json
+from types import SimpleNamespace
+
+from aid.engine.direction import UP, DOWN
+from aid.llm.extractor import extract_directions
+from aid.llm.normalizer import RESPONSE_SCHEMA
+
+# 지표 추출 함수가 LLM 응답을 제대로 정리하는지 확인하는 테스트
+
+
+class FakeClient:
+    """OpenAI 대신 정해 둔 결과를 돌려주는 가짜 클라이언트"""
+
+    def __init__(self, result):
+        self.result = result
+        self.request = None
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, **kwargs):
+        """받은 요청을 기록하고 정해 둔 결과를 JSON 글자로 돌려준다."""
+        self.request = kwargs
+        return SimpleNamespace(output_text=json.dumps(self.result))
+
+
+# 노출 상승, 클릭 하락 응답이 엔진의 방향 값으로 바뀌는지 확인
+def test_extracts_directions():
+    client = FakeClient({
+        "directions": [
+            {"metric": "노출수", "direction": "up"},
+            {"metric": "클릭수", "direction": "down"},
+        ],
+        "unresolved": [],
+    })
+    messages = [{"role": "user", "content": "노출은 늘고 클릭은 줄었어"}]
+
+    result = extract_directions(client, messages)
+
+    assert result == {
+        "directions": {"노출수": UP, "클릭수": DOWN},
+        "unresolved": [],
+        "conflicts": [],
+    }
+
+# 클릭수가 상승, 하락 둘 다 오면 충돌로 빠지는지 확인
+def test_reports_conflict_from_llm():
+    client = FakeClient({
+        "directions": [
+            {"metric": "클릭수", "direction": "up"},
+            {"metric": "클릭수", "direction": "down"},
+        ],
+        "unresolved": [],
+    })
+    messages = [{"role": "user", "content": "클릭은 늘고 클릭은 줄었어"}]
+
+    result = extract_directions(client, messages)
+
+    assert result == {
+        "directions": {},
+        "unresolved": [],
+        "conflicts": ["클릭수"],
+    }
+
+# 해석 못 한 표현이 그대로 전달되는지 확인
+def test_keeps_unresolved():
+    client = FakeClient({
+        "directions": [],
+        "unresolved": ["반응이 별로"],
+    })
+    messages = [{"role": "user", "content": "반응이 별로"}]
+
+    result = extract_directions(client, messages)
+
+    assert result == {
+        "directions": {},
+        "unresolved": ["반응이 별로"],
+        "conflicts": [],
+    }
+
+# 대화 3개를 넣으면 3개 모두 LLM에 넘어가는지 확인
+def test_sends_all_messages():
+    client = FakeClient({
+        "directions": [],
+        "unresolved": [],
+    })
+    messages = [
+        {"role": "user", "content": "노출은 늘었어"},
+        {"role": "assistant", "content": "클릭은 어땠어?"},
+        {"role": "user", "content": "줄었어"},
+    ]
+
+    extract_directions(client, messages)
+
+    assert client.request["input"] == messages
+
+# 정해진 스키마를 강제해서 요청하는지 확인
+def test_requests_strict_schema():
+    client = FakeClient({"directions": [], "unresolved": []})
+    messages = [{"role": "user", "content": "노출은 늘었어"}]
+
+    extract_directions(client, messages)
+
+    request_format = client.request["text"]["format"]
+    assert request_format["strict"] is True
+    assert request_format["schema"] == RESPONSE_SCHEMA
