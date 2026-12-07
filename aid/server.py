@@ -12,14 +12,23 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from contextlib import asynccontextmanager
 
 from aid.llm.chat import generate_reply
+from aid.engine.pattern_engine import get_patterns
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
 
 load_dotenv()
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """서버가 켜질 때 패턴표를 미리 읽어 둔다"""
+    # get_patterns()
+    print("패턴 수:", len(get_patterns()))
+    yield
+
+app = FastAPI(lifespan=lifespan)
 
 MAX_ATTEMPTS = 10
 LOCK_SECONDS = 20 * 60

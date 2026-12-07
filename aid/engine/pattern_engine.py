@@ -2,6 +2,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 from aid.engine.direction import UP, DOWN, NOT_INCLUDED
+from functools import lru_cache
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
@@ -116,6 +117,12 @@ def load_patterns(excel_path=EXCEL_PATH):
 
     finally:
         workbook.close()
+
+
+@lru_cache
+def get_patterns():
+    """패턴표를 처음 한 번만 읽고, 그 다음부터는 읽어 둔 목록을 돌려준다"""
+    return load_patterns()
 
 
 def find_patterns(input_directions, patterns):
