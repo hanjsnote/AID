@@ -9,6 +9,10 @@ def plan_reply(extracted):
     conflicts = extracted["conflicts"]
     unresolved = extracted["unresolved"]
 
+    # 마지막 말이 지표를 새로 알려 주거나 고친게 아니면 일반 대화로 처리
+    if not extracted["is_metric_update"]:
+        return {"action": "chat"}
+
     if conflicts:
         return {"action": "ask_conflicts", "conflicts": conflicts}
 

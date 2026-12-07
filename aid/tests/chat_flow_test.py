@@ -13,12 +13,13 @@ from aid.engine.metrics import REQUIRED_METRICS
 # hold_unchanged: 변동 없는 지표 때문에 진단을 보류한다고 알려 주기
 
 
-def make_extracted(directions=None, unresolved=None, conflicts=None):
+def make_extracted(directions=None, unresolved=None, conflicts=None, is_metric_update=True):
     """테스트용 추출 결과를 만든다"""
     return {
         "directions": directions or {},
         "unresolved": unresolved or [],
         "conflicts": conflicts or [],
+        "is_metric_update": is_metric_update,
     }
 
 
@@ -110,6 +111,15 @@ def test_plan_reply_holds_when_optional_unchanged():
     result = plan_reply(make_extracted(directions=directions))
 
     assert result == {"action": "hold_unchanged", "unchanged_metrics": ["전환수"]}
+
+# 지표가 모두 있어도 마지막 말이 지표를 알려 준게 아니면 일반 대화로 넘기는지 확인
+def test_plan_reply_chat_when_not_metric_update():
+    extracted = make_extracted(directions=all_required())
+    extracted["is_metric_update"] = False
+
+    result = plan_reply(extracted)
+
+    assert result == {"action": "chat"}
 
 
 # 이해한 지표 방향이 한 줄씩 문장으로 만들어지는지 확인
