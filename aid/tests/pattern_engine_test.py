@@ -4,6 +4,7 @@ from aid.engine.pattern_engine import (
     OPTIONAL_METRICS,
     diagnose,
     validate_patterns,
+    get_patterns,
 )
 
 DOWN = "↓ 하락"
@@ -151,3 +152,24 @@ def test_validate_patterns_detects_invalid_value():
     assert len(problems) == 2
     assert "V-6" in problems[0]
     assert "V-7" in problems[1]
+
+
+# 엑셀패턴 테스트
+# 패턴을 여러 번 요청해도 엑셀 읽기는 한 번만 일어나는지 확인
+def test_get_patterns_loads_once(monkeypatch):
+    calls = []
+
+    def fake_load_patterns():
+        calls.append(1)
+        return [{"pattern_id": "T-0001"}]
+
+    monkeypatch.setattr("aid.engine.pattern_engine.load_patterns", fake_load_patterns)
+    get_patterns.cache_clear()
+
+    first = get_patterns()
+    second = get_patterns()
+
+    assert len(calls) == 1 # 두 번 요청했지만 읽기는 한 번뿐
+    assert first is second # 두 번째도 새로 읽은 게 아니라 같은 리스트 객체를 돌려줬다는 확인
+
+    get_patterns.cache_clear()
