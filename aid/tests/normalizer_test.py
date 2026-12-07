@@ -114,7 +114,7 @@ def test_schema_direction_enum():
 def test_schema_root_is_strict():
 
     assert RESPONSE_SCHEMA["additionalProperties"] is False
-    assert set(RESPONSE_SCHEMA["required"]) == {"directions", "unresolved"}
+    assert set(RESPONSE_SCHEMA["required"]) == set(RESPONSE_SCHEMA["properties"])
 
 # 항목 객체의 stric 규칙
 def test_schema_item_is_strict():

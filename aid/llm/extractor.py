@@ -14,6 +14,7 @@ INSTRUCTIONS = """
 - 사용자가 분명하게 정정하면 나중 값만 담는다. 정정인지 불분명하면 둘 다 담는다.
 - 가정이나 질문("클릭이 오르면 어떻게 돼?")은 담지 않는다.
 - 방향이 모호한 표현과, 방향 없이 수치만 말한 표현은 unresolved에 담는다.
+- is_metric_update: 사용자의 마지막 말이 지표 변화를 새로 알려 주거나, 정정하거나, assistant의 되묻기에 답한 것이면 true. 질문·가정·인사 같은 일반 대화면 false.
 """
 
 
@@ -43,6 +44,7 @@ def extract_directions(client, messages):
         "directions": directions,
         "unresolved": data["unresolved"],
         "conflicts": conflicts,
+        "is_metric_update": data["is_metric_update"],
     }
     validate_normalized(result)
 

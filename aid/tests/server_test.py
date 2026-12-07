@@ -151,7 +151,7 @@ def test_chat_asks_missing_metrics(monkeypatch):
     monkeypatch.setenv("APP_PASSWORD", "test-password")
 
     def fake_extract_directions(client, messages):
-        return {"directions": {"클릭수": "↑ 상승"}, "unresolved": [], "conflicts": []}
+        return {"directions": {"클릭수": "↑ 상승"}, "unresolved": [], "conflicts": [], "is_metric_update": True}
 
     monkeypatch.setattr("aid.server.OpenAI", lambda: None)
     monkeypatch.setattr("aid.server.extract_directions", fake_extract_directions)
@@ -172,7 +172,12 @@ def fake_extractor(monkeypatch):
     monkeypatch.setattr("aid.server.OpenAI", lambda: None)
     monkeypatch.setattr(
         "aid.server.extract_directions",
-        lambda client, messages: {"directions": {}, "unresolved": [], "conflicts": []},
+        lambda client, messages: {
+            "directions": {}, 
+            "unresolved": [], 
+            "conflicts": [],
+            "is_metric_update": False
+        },
     )
 
 # 필수 6개를 모두 말하면 패턴을 찾아 진단 결과를 답하는지 확인
@@ -191,7 +196,7 @@ def test_chat_returns_diagnosis(monkeypatch):
 
     monkeypatch.setattr(
         "aid.server.extract_directions",
-        lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": []},
+        lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": [], "is_metric_update": True},
     )
     monkeypatch.setattr("aid.server.get_patterns", lambda: [pattern])
 
@@ -204,6 +209,30 @@ def test_chat_returns_diagnosis(monkeypatch):
     assert response.status_code == 200
     assert "T-0001" in response.json()["reply"]
     assert "테스트 진단" in response.json()["reply"]
+
+# 필수 6개가 모두 뽑혀도 마지막 말이 지표를 알려 준 게 아니면 진단 대신 GPT가 답하는지 확인
+def test_chat_follow_up_skips_diagnosis(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "test-password")
+    directions = {metric: UP for metric in REQUIRED_METRICS}
+
+    monkeypatch.setattr(
+        "aid.server.extract_directions",
+        lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": [], "is_metric_update": False},
+    )
+    monkeypatch.setattr("aid.server.generate_reply", lambda messages: "가짜 답변")
+
+    response = client.post(
+        "/api/chat",
+        json=BODY,
+        headers={"X-App-Password": "test-password"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": "가짜 답변"}
+    
+
+
+
 
 
 
