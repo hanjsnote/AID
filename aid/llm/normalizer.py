@@ -27,8 +27,11 @@ RESPONSE_SCHEMA = {
             "type": "array",
             "items": {"type": "string"},
         },
+        "is_metric_update": {
+            "type": "boolean",
+        },
     },
-    "required": ["directions", "unresolved"],
+    "required": ["directions", "unresolved", "is_metric_update"],
     "additionalProperties": False,
 }
 

@@ -30,6 +30,7 @@ def test_extracts_directions():
             {"metric": "클릭수", "direction": "down"},
         ],
         "unresolved": [],
+        "is_metric_update": True,
     })
     messages = [{"role": "user", "content": "노출은 늘고 클릭은 줄었어"}]
 
@@ -39,6 +40,7 @@ def test_extracts_directions():
         "directions": {"노출수": UP, "클릭수": DOWN},
         "unresolved": [],
         "conflicts": [],
+        "is_metric_update": True,
     }
 
 # 클릭수가 상승, 하락 둘 다 오면 충돌로 빠지는지 확인
@@ -49,6 +51,7 @@ def test_reports_conflict_from_llm():
             {"metric": "클릭수", "direction": "down"},
         ],
         "unresolved": [],
+        "is_metric_update": True,
     })
     messages = [{"role": "user", "content": "클릭은 늘고 클릭은 줄었어"}]
 
@@ -58,6 +61,7 @@ def test_reports_conflict_from_llm():
         "directions": {},
         "unresolved": [],
         "conflicts": ["클릭수"],
+        "is_metric_update": True,
     }
 
 # 해석 못 한 표현이 그대로 전달되는지 확인
@@ -65,6 +69,7 @@ def test_keeps_unresolved():
     client = FakeClient({
         "directions": [],
         "unresolved": ["반응이 별로"],
+        "is_metric_update": True,
     })
     messages = [{"role": "user", "content": "반응이 별로"}]
 
@@ -74,6 +79,7 @@ def test_keeps_unresolved():
         "directions": {},
         "unresolved": ["반응이 별로"],
         "conflicts": [],
+        "is_metric_update": True,
     }
 
 # 대화 3개를 넣으면 3개 모두 LLM에 넘어가는지 확인
@@ -81,6 +87,7 @@ def test_sends_all_messages():
     client = FakeClient({
         "directions": [],
         "unresolved": [],
+        "is_metric_update": True,
     })
     messages = [
         {"role": "user", "content": "노출은 늘었어"},
@@ -94,7 +101,11 @@ def test_sends_all_messages():
 
 # 정해진 스키마를 강제해서 요청하는지 확인
 def test_requests_strict_schema():
-    client = FakeClient({"directions": [], "unresolved": []})
+    client = FakeClient({
+        "directions": [], 
+        "unresolved": [],
+        "is_metric_update": True,
+    })
     messages = [{"role": "user", "content": "노출은 늘었어"}]
 
     extract_directions(client, messages)
@@ -102,3 +113,26 @@ def test_requests_strict_schema():
     request_format = client.request["text"]["format"]
     assert request_format["strict"] is True
     assert request_format["schema"] == RESPONSE_SCHEMA
+
+# LLM이 지표를 새로 알려 준 말이 아니라고 답하면 그 값이 결과에 그대로 담기는지 확인
+def test_keeps_is_metric_update():
+    client = FakeClient({
+        "directions": [{"metric": "클릭수", "direction": "up"}],
+        "unresolved": [],
+        "is_metric_update": False,
+    })
+    messages = [
+        {"role": "user", "content": "클릭은 올랐어"},
+        {"role": "assistant", "content": "알겠어요"},
+        {"role": "user", "content": "클릭이 오르면 어떻게 돼?"},
+    ]
+
+    result = extract_directions(client, messages)
+
+    assert result["is_metric_update"] is False
+
+# 스키마가 LLM에게 is_metric_update를 반드시 답하게 하는지 확인
+def test_schema_requires_is_metric_update():
+
+    assert "is_metric_update" in RESPONSE_SCHEMA["required"]
+    assert RESPONSE_SCHEMA["properties"]["is_metric_update"]["type"] == "boolean"
