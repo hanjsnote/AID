@@ -5,7 +5,13 @@ from aid.engine.pattern_engine import (
     diagnose,
     validate_patterns,
     get_patterns,
+    load_patterns,
+    SHEET_NAME,
 )
+from io import BytesIO
+from openpyxl import Workbook
+from cryptography.fernet import Fernet, InvalidToken
+from aid.engine.pattern_crypto import encrypt_bytes
 
 DOWN = "↓ 하락"
 UP = "↑ 상승"
@@ -173,3 +179,67 @@ def test_get_patterns_loads_once(monkeypatch):
     assert first is second # 두 번째도 새로 읽은 게 아니라 같은 리스트 객체를 돌려줬다는 확인
 
     get_patterns.cache_clear()
+
+
+# 암호화된 패턴 파일 읽기 테스트
+HEADERS = [
+    "패턴ID", *REQUIRED_METRICS, *OPTIONAL_METRICS,
+    "선택지표 수", "진단 유형", "인사이트(가설)", "AE 추천 실행 업무", "검증 지표",
+]
+
+
+# 패턴 1행짜리 가짜 엑셀을 만들고 암호화해서 파일로 저장하는 함수
+def write_encrypted_workbook(path, key, headers=HEADERS):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = SHEET_NAME
+    sheet.append(headers)
+    sheet.append(
+        ["T-0001", *[DOWN] * 6, *[NONE] * 5, 0,
+         "테스트 진단", "테스트 인사이트", "테스트 실행", "테스트 검증"]
+    )
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    path.write_bytes(encrypt_bytes(buffer.getvalue(), key))
+
+# 암호화된 패턴 파일을 키로 풀어 패턴 목록을 읽는지 확인
+def test_load_patterns_reads_encrypted_file(tmp_path):
+    key = Fernet.generate_key()
+    path = tmp_path / "patterns.enc"
+    write_encrypted_workbook(path, key)
+
+    patterns = load_patterns(path, key)
+
+    assert len(patterns) == 1
+    assert patterns[0]["pattern_id"] == "T-0001"
+    assert patterns[0]["diagnosis"] == "테스트 진단"
+
+# 다른 키로 패턴 파일을 읽으면 InvalidToken 에러가 나는지 확인
+def test_load_patterns_wrong_key_raises(tmp_path):
+    key = Fernet.generate_key()
+    other_key = Fernet.generate_key()
+    path = tmp_path / "patterns.enc"
+    write_encrypted_workbook(path, key)
+
+    with pytest.raises(InvalidToken):
+        load_patterns(path, other_key)
+        
+# PATTERN_KEY가 없으면 RuntimeError가 나는지 확인
+def test_load_patterns_without_key_raises(tmp_path, monkeypatch):
+    monkeypatch.delenv("PATTERN_KEY", raising=False)
+    key = Fernet.generate_key()
+    path = tmp_path / "patterns.enc"
+    write_encrypted_workbook(path, key)
+
+    with pytest.raises(RuntimeError):
+        load_patterns(path)
+
+# 엑셀에 필요한 열이 빠지면 ValueError가 나는지 확인
+def test_load_patterns_missing_header_raises(tmp_path):
+    key = Fernet.generate_key()
+    path = tmp_path / "patterns.enc"
+    write_encrypted_workbook(path, key, headers=HEADERS[:-1])
+    
+    with pytest.raises(ValueError):
+        load_patterns(path, key)
