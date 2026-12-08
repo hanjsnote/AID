@@ -2,7 +2,7 @@ import pytest
 
 from fastapi.testclient import TestClient
 from openai import OpenAIError
-from aid.server import app
+from aid.server import app, is_docs_enabled
 from aid.engine.direction import UP, NOT_INCLUDED
 from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
@@ -230,9 +230,23 @@ def test_chat_follow_up_skips_diagnosis(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"reply": "가짜 답변"}
     
+# docs관련
+# ENABLE_DOCS가 "true"면 문서 화면을 켜는지 확인
+def test_docs_enabled_when_env_true(monkeypatch):
+    monkeypatch.setenv("ENABLE_DOCS", "true")
 
+    assert is_docs_enabled() is True
 
+# ENABLE_DOCS가 없으면 문서 화면을 끄는지 확인
+def test_docs_disabled_when_env_missing(monkeypatch):
+    monkeypatch.delenv("ENABLE_DOCS", raising=False)
 
+    assert is_docs_enabled() is False
 
+# ENABLE_DOCS가 "true"가 아닌 값이면 끄는지 확인
+def test_docs_disabled_when_env_other_value(monkeypatch):
+    monkeypatch.setenv("ENABLE_DOCS", "yes")
+
+    assert is_docs_enabled() is False
 
 
