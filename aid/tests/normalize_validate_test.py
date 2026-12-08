@@ -8,8 +8,19 @@ def test_valid_result_passes():
     result = {
         "directions": {"클릭수": UP, "CPC": DOWN, "노출수": None},
         "unresolved": ["유입"],
+        "is_metric_update": True,
     }
     validate_normalized(result)
+
+# is_metric_update가 True/False가 아니라 글자 "false"로 오면 막는지 확인
+def test_rejects_non_bool_metric_update():
+    result = {
+        "directions": {"클릭수": UP},
+        "unresolved": [],
+        "is_metric_update": "false",
+    }
+    with pytest.raises(ValueError):
+        validate_normalized(result)
 
 # 알 수 없는 지표 이름을 거부하는지 확인한다
 def test_rejects_unknown_metric_name():

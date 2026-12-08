@@ -30,3 +30,6 @@ def validate_normalized(result):
     for term in result["unresolved"]:
         if not isinstance(term, str):
             raise ValueError(f"unresolved에는 문자열만 들어갈 수 있습니다: {term!r}")
+
+    if not isinstance(result["is_metric_update"], bool):
+        raise ValueError("is_metric_update는 True 또는 False여야 합니다")

@@ -1,13 +1,21 @@
+import os
+
 from pathlib import Path
 from openpyxl import load_workbook
+from functools import lru_cache
+from io import BytesIO
+
 from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 from aid.engine.direction import UP, DOWN, NOT_INCLUDED
+from aid.engine.pattern_crypto import decrypt_bytes
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
-
+EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
+ENCRYPTED_PATH = PROJECT_ROOT / "encrypted" / "patterns.enc"
 
 def validate_patterns(patterns):
     """패턴표를 점검하고 문제 목록을 반환한다. 정상이면 빈 리스트."""
@@ -44,11 +52,19 @@ def validate_patterns(patterns):
     return problems
 
 
-def load_patterns(excel_path=EXCEL_PATH):
-    """엑셀 파일에서 광고 패턴 목록을 읽는다."""
+def load_patterns(encrypted_path=ENCRYPTED_PATH, key=None):
+    """암호화된 패턴 파일을 메모리에서 복호화해 광고 패턴 목록을 읽는다."""
+
+    if key is None:
+        key = os.getenv("PATTERN_KEY")
+
+    if not key:
+        raise RuntimeError("PATTERN_KEY가 설정되지 않음")
+
+    data = decrypt_bytes(Path(encrypted_path).read_bytes(), key)
 
     workbook = load_workbook(
-        filename=excel_path,
+        filename=BytesIO(data),
         read_only=True,
         data_only=True,
     )
@@ -116,6 +132,12 @@ def load_patterns(excel_path=EXCEL_PATH):
 
     finally:
         workbook.close()
+
+
+@lru_cache
+def get_patterns():
+    """패턴표를 처음 한 번만 읽고, 그 다음부터는 읽어 둔 목록을 돌려준다"""
+    return load_patterns()
 
 
 def find_patterns(input_directions, patterns):
