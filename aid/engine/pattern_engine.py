@@ -8,7 +8,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
 
 SHEET_NAME = "02_유효4608패턴"
-
+EXCEL_PATH = PROJECT_ROOT / "data" / "WOLF_WORKS_4608_patterns.xlsx"
+ENCRYPTED_PATH = PROJECT_ROOT / "encrypted" / "patterns.enc"
 
 def validate_patterns(patterns):
     """패턴표를 점검하고 문제 목록을 반환한다. 정상이면 빈 리스트."""
