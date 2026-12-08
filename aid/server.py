@@ -23,13 +23,24 @@ from aid.llm.extractor import extract_directions
 
 load_dotenv()
 
+def is_docs_enabled() -> bool:
+    """ENABLE_DOCS가 "ture"일 때만 API 문서 화면(/docs)을 켠다"""
+    return os.getenv("ENABLE_DOCS") == "true"
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """서버가 켜질 때 패턴표를 미리 읽어 둔다"""
     get_patterns()
     yield
 
-app = FastAPI(lifespan=lifespan)
+DOCS_ENABLED = is_docs_enabled()
+
+app = FastAPI(
+    lifespan=lifespan,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
 
 MAX_ATTEMPTS = 10
 LOCK_SECONDS = 20 * 60
