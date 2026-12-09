@@ -2,8 +2,9 @@ import json
 from types import SimpleNamespace
 
 from aid.engine.direction import UP, DOWN
-from aid.llm.extractor import extract_directions
+from aid.llm.extractor import extract_directions, INSTRUCTIONS
 from aid.llm.normalizer import RESPONSE_SCHEMA
+from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 # 지표 추출 함수가 LLM 응답을 제대로 정리하는지 확인하는 테스트
 
@@ -136,3 +137,28 @@ def test_schema_requires_is_metric_update():
 
     assert "is_metric_update" in RESPONSE_SCHEMA["required"]
     assert RESPONSE_SCHEMA["properties"]["is_metric_update"]["type"] == "boolean"
+
+# 추출 지시문에 필수 지표 6개의 이름이 모두 들어 있는지 확인
+def test_instructions_include_required_metrics():
+    for metric in REQUIRED_METRICS:
+        assert metric in INSTRUCTIONS
+
+# 추출 지시문에 선택 지표 5개의 이름이 모두 들어 있는지 확인
+def test_instructions_include_optional_metrics():
+    for metric in OPTIONAL_METRICS:
+        assert metric in INSTRUCTIONS
+
+# 추출할 때 이 지시문을 그대로 LLM에 보내는지 확인
+def test_sends_instructions():
+    client = FakeClient({
+            "directions": [{"metric": "클릭수", "direction": "up"}],
+            "unresolved": [],
+            "is_metric_update": False,
+    })
+    messages = [
+            {"role": "user", "content": "클릭이 상승했어"},
+    ]
+
+    extract_directions(client, messages)
+    
+    assert client.request["instructions"] == INSTRUCTIONS
