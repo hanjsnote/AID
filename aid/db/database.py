@@ -35,6 +35,7 @@ def init_db() -> None:
     global engine
     engine = create_db_engine(get_database_url())
     SessionLocal.configure(bind=engine)
+    from aid.db import models  # noqa: F401  (테이블 정의를 Base에 등록. 위에서 import하면 순환 import가 됨)
     Base.metadata.create_all(engine)
 
 def get_db():
