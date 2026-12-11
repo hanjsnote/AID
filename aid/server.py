@@ -18,6 +18,7 @@ from aid.llm.chat import generate_reply
 from aid.engine.pattern_engine import get_patterns, diagnose
 from aid.engine.chat_flow import plan_reply, build_message
 from aid.llm.extractor import extract_directions
+from aid.db.database import init_db
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
 
@@ -29,8 +30,9 @@ def is_docs_enabled() -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """서버가 켜질 때 패턴표를 미리 읽어 둔다"""
+    """서버가 켜질 때 패턴표를 미리 읽고, DB에 없는 테이블을 만든다"""
     get_patterns()
+    init_db()
     yield
 
 DOCS_ENABLED = is_docs_enabled()
