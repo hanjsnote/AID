@@ -16,7 +16,7 @@ def test_chat_passes_messages(monkeypatch, logged_in_client):
         received.extend(messages)
         return "가짜 답변"
 
-    monkeypatch.setattr("aid.server.generate_reply", fake_generate_reply)
+    monkeypatch.setattr("aid.reply.generate_reply", fake_generate_reply)
 
     history = [
         {"role": "user", "content": "내 이름은 JS야"},
@@ -52,7 +52,7 @@ def test_chat_sends_last_20_messages(monkeypatch, logged_in_client):
         received.extend(messages)
         return "가짜 답변"
 
-    monkeypatch.setattr("aid.server.generate_reply", fake_generate_reply)
+    monkeypatch.setattr("aid.reply.generate_reply", fake_generate_reply)
 
     history = [{"role": "user", "content": str(i)} for i in range(25)]
     response = logged_in_client.post(
@@ -69,7 +69,7 @@ def test_chat_llm_failure(monkeypatch, logged_in_client):
     def fake_generate_reply(messages):
         raise OpenAIError("fail")
 
-    monkeypatch.setattr("aid.server.generate_reply", fake_generate_reply)
+    monkeypatch.setattr("aid.reply.generate_reply", fake_generate_reply)
 
     response = logged_in_client.post(
         "/api/chat",
@@ -94,8 +94,8 @@ def test_chat_asks_missing_metrics(monkeypatch, logged_in_client):
     def fake_extract_directions(client, messages):
         return {"directions": {"클릭수": "↑ 상승"}, "unresolved": [], "conflicts": [], "is_metric_update": True}
 
-    monkeypatch.setattr("aid.server.OpenAI", lambda: None)
-    monkeypatch.setattr("aid.server.extract_directions", fake_extract_directions)
+    monkeypatch.setattr("aid.reply.OpenAI", lambda: None)
+    monkeypatch.setattr("aid.reply.extract_directions", fake_extract_directions)
 
     response = logged_in_client.post(
         "/api/chat",
@@ -109,9 +109,9 @@ def test_chat_asks_missing_metrics(monkeypatch, logged_in_client):
 # 모든 테스트에서 지표 추출을 가짜로 바꿔 실제 호출을 막음 (기본은 지표 없음)
 @pytest.fixture(autouse=True)
 def fake_extractor(monkeypatch):
-    monkeypatch.setattr("aid.server.OpenAI", lambda: None)
+    monkeypatch.setattr("aid.reply.OpenAI", lambda: None)
     monkeypatch.setattr(
-        "aid.server.extract_directions",
+        "aid.reply.extract_directions",
         lambda client, messages: {
             "directions": {},
             "unresolved": [],
@@ -134,10 +134,10 @@ def test_chat_returns_diagnosis(monkeypatch, logged_in_client):
     }
 
     monkeypatch.setattr(
-        "aid.server.extract_directions",
+        "aid.reply.extract_directions",
         lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": [], "is_metric_update": True},
     )
-    monkeypatch.setattr("aid.server.get_patterns", lambda: [pattern])
+    monkeypatch.setattr("aid.reply.get_patterns", lambda: [pattern])
 
     response = logged_in_client.post(
         "/api/chat",
@@ -153,10 +153,10 @@ def test_chat_follow_up_skips_diagnosis(monkeypatch, logged_in_client):
     directions = {metric: UP for metric in REQUIRED_METRICS}
 
     monkeypatch.setattr(
-        "aid.server.extract_directions",
+        "aid.reply.extract_directions",
         lambda client, messages: {"directions": directions, "unresolved": [], "conflicts": [], "is_metric_update": False},
     )
-    monkeypatch.setattr("aid.server.generate_reply", lambda messages: "가짜 답변")
+    monkeypatch.setattr("aid.reply.generate_reply", lambda messages: "가짜 답변")
 
     response = logged_in_client.post(
         "/api/chat",
