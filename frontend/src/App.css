@@ -151,7 +151,7 @@ body {
 }
 
 /* 비밀번호 입력 화면: 가운데에 세로로 배치 */
-.password-form {
+.login-form {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -163,8 +163,8 @@ body {
 }
 
 /* 입력창과 버튼 */
-.password-form input,
-.password-form button {
+.login-form input,
+.login-form button {
   padding: 12px;
   font-size: 16px;
   color: inherit;
@@ -173,12 +173,12 @@ body {
   border-radius: 8px;
 }
 
-.password-form button {
+.login-form button {
   cursor: pointer;
 }
 
 /* 비밀번호 안내 문구 */
-.password-form p {
+.login-form p {
   margin: 0;
   color: #e5484d;
   text-align: center;

@@ -1,22 +1,28 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import type { ChatMessage } from './types/chat'
+import type { CurrentUser } from './types/auth'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { checkPassword, LockedError, sendChat, UnauthorizedError } from './api/chatApi'
-import PasswordForm from './components/PasswordForm'
+import { sendChat } from './api/chatApi'
+import { fetchMe, login, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
+import LoginForm from './components/LoginForm'
 import type { ApiMessage } from './api/chatApi'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
-// 비밀번호 관련 에러를 화면에 보여줄 문구로 바꿈
-function toPasswordMessage(error: UnauthorizedError | LockedError): string {
+// 로그인 실패 에러를 화면에 보여줄 문구로 바꿈
+function toLoginMessage(error: unknown): string {
   if (error instanceof LockedError) {
     const minutes = Math.ceil(error.retryAfter / 60)
     return `시도 횟수를 넘었어요. 약 ${minutes}분 뒤에 다시 시도해 주세요.`
   }
 
-  return `비밀번호가 틀렸어요. ${error.remaining}번 남음`
+  if (error instanceof LoginFailedError) {
+    return `아이디 또는 비밀번호가 틀렸어요. ${error.remaining}번 남음`
+  }
+
+  return '확인하지 못했어요. 잠시 후 다시 시도해 주세요.'
 }
 
 // 화면의 대화 목록에서 에러 안내를 빼고 서버에 보낼 모양으로 바꿈
@@ -35,32 +41,57 @@ function App() {
   // 답장을 기다리는 중인지 저장
   const [isLoading, setIsLoading] = useState(false)
 
-  // 비밀번호 저장, 처음에는 sessionStorage에 남은 값을 읽음
-  const [password, setPassword] = useState(() => sessionStorage.getItem('appPassword') ?? '')
+  // 로그인 상태: 확인 중 / 로그아웃 / 로그인
+  const [authStatus, setAuthStatus] = useState<'checking' | 'loggedOut' | 'loggedIn'>('checking')
 
-  // 비밀번호 입력 화면에 보여줄 안내 문구
-  const [passwordError, setPasswordError] = useState('')
+  // 로그인한 사용자 (세션이 만료돼도 지우지 않고, 다른 사람인지 비교할 때 씀)
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null)
 
-  // 입력한 비밀번호를 서버에 확인하고, 맞으면 저장한 뒤 채팅 화면으로 전환
-  const handlePasswordSubmit = async (value: string) => {
-    setPasswordError('')
+  // 로그인 화면에 보여줄 안내 문구
+  const [loginError, setLoginError] = useState('')
 
-    // 헤더에 담을 수 없는 글자(한글 등)와 공백은 미리 안내
-    if (!/^[\x21-\x7e]+$/.test(value)) {
-      setPasswordError('영문, 숫자, 기호만 입력해 주세요.')
-      return
+  // 로그인 요청 중인지 저장 (중복 클릭 방지)
+  const [isLoggingIn, setIsLoggingIn] = useState(false)
+
+  // 처음 들어오면 이미 로그인된 상태인지 서버에 확인
+  useEffect(() => {
+    let ignore = false
+
+    fetchMe()
+      .then((user) => {
+        if (ignore) return
+        setCurrentUser(user)
+        setAuthStatus('loggedIn')
+      })
+      .catch(() => {
+        if (!ignore) setAuthStatus('loggedOut')
+      })
+
+    return () => {
+      ignore = true
     }
+  }, [])
+
+  // 아이디·비밀번호로 로그인하고, 성공하면 사용자 정보를 저장한 뒤 채팅 화면으로 전환
+  const handleLogin = async (username: string, password: string) => {
+    setLoginError('')
+    setIsLoggingIn(true)
 
     try {
-      await checkPassword(value)
-      sessionStorage.setItem('appPassword', value)
-      setPassword(value)
-    } catch (error) {
-      if (error instanceof UnauthorizedError || error instanceof LockedError) {
-        setPasswordError(toPasswordMessage(error))
-      } else {
-        setPasswordError('확인하지 못했어요. 잠시 후 다시 시도해 주세요.')
+      await login(username, password)
+      const user = await fetchMe()
+
+      // 이전과 다른 사용자가 로그인하면 이전 대화를 지움
+      if (currentUser && currentUser.username !== user.username) {
+        setMessages([])
       }
+
+      setCurrentUser(user)
+      setAuthStatus('loggedIn')
+    } catch (error) {
+      setLoginError(toLoginMessage(error))
+    } finally {
+      setIsLoggingIn(false)
     }
   }
 
@@ -69,17 +100,16 @@ function App() {
     setIsLoading(true)
 
     try {
-      const reply = await sendChat(toApiMessages(history), password)
+      const reply = await sendChat(toApiMessages(history))
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', text: reply }])
     } catch (error) {
       let errorText = '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.'
 
-      // 비밀번호가 틀리면 저장한 값을 지우고 입력 화면으로 전환
-      if (error instanceof UnauthorizedError || error instanceof LockedError) {
-        sessionStorage.removeItem('appPassword')
-        setPassword('')
-        setPasswordError(toPasswordMessage(error))
-        errorText = '비밀번호 확인이 필요했어요. 다시 시도해 주세요.'
+      // 세션이 만료되면 로그인 화면으로 전환 (대화 목록은 그대로 둠)
+      if (error instanceof SessionExpiredError) {
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+        errorText = '로그인이 만료됐어요. 다시 로그인한 뒤 다시 시도를 눌러 주세요.'
       }
 
       setMessages((prev) => [
@@ -118,13 +148,14 @@ function App() {
         <h1>AID</h1>
       </header>
       <main className="app-main">
-        {password ? (
+        {authStatus === 'loggedIn' && (
           <div className="chat-layout">
             {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
             <ChatInput onSend={handleSend} isLoading={isLoading} />
           </div>
-        ) : (
-          <PasswordForm onSubmit={handlePasswordSubmit} errorMessage={passwordError} />
+        )}
+        {authStatus === 'loggedOut' && (
+          <LoginForm onSubmit={handleLogin} errorMessage={loginError} isSubmitting={isLoggingIn} />
         )}
       </main> 
     </div>
