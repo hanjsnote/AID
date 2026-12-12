@@ -1,6 +1,6 @@
 import type { CurrentUser } from '../types/auth'
 
-// 서버의 로그인 관련 API(로그인, 내 정보 확인)를 호출하는 파일
+// 서버의 로그인 관련 API(로그인, 로그아웃, 내 정보 확인)를 호출하는 파일
 
 // 아이디 또는 비밀번호가 틀렸을 때(로그인 401) 에러
 export class LoginFailedError extends Error {
@@ -58,6 +58,15 @@ export async function login(username: string, password: string): Promise<void> {
 
   if (!response.ok) {
     throw new Error('서버 응답 오류: ' + response.status)
+  }
+}
+
+// 로그아웃 요청 (실패해도 에러를 던지지 않음. 화면은 항상 로그아웃함)
+export async function logout(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST' })
+  } catch {
+    // 네트워크 오류는 무시
   }
 }
 

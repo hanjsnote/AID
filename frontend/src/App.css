@@ -27,6 +27,9 @@ body {
 /* 상단 제목 영역 */
 .app-header {
   padding: 16px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .app-header h1 {
@@ -177,9 +180,73 @@ body {
   cursor: pointer;
 }
 
-/* 비밀번호 안내 문구 */
+/* 로그인 안내 문구 */
 .login-form p {
   margin: 0;
   color: #e5484d;
   text-align: center;
+}
+
+/* ⋯ 버튼과 드롭다운의 위치 기준 */
+.menu-wrapper {
+  position: relative;
+}
+
+/* 헤더 오른쪽의 ⋯ 버튼 */
+.menu-button {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+
+/* ⋯ 버튼에 마우스를 올리면 배경 표시 */
+.menu-button:hover {
+  background: #f3f3f3;
+}
+
+/* 버튼 아래에 뜨는 메뉴 상자 */
+.menu-dropdown {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid #dddddd;
+  border-radius: 12px;
+  padding: 4px 0;
+  min-width: 120px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  z-index: 10;
+}
+
+/* 메뉴 항목 한 줄 */
+.menu-item {
+  width: 100%;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* 메뉴 항목에 마우스를 올리면 배경 표시 */
+.menu-item:hover {
+  background: #f5f5f5;
+}
+
+/* 비활성 항목은 흐리게 보이고 hover 배경 없음 */
+.menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.menu-item:disabled:hover {
+  background: transparent;
 }

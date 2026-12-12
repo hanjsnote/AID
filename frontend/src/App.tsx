@@ -5,8 +5,9 @@ import type { CurrentUser } from './types/auth'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
 import { sendChat } from './api/chatApi'
-import { fetchMe, login, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
+import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
 import LoginForm from './components/LoginForm'
+import HeaderMenu from './components/HeaderMenu'
 import type { ApiMessage } from './api/chatApi'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
@@ -95,6 +96,15 @@ function App() {
     }
   }
 
+  // 로그아웃: 서버에 알린 뒤(실패해도) 사용자·대화·안내 문구를 비우고 로그인 화면으로 전환
+  const handleLogout = async () => {
+    await logout()
+    setCurrentUser(null)
+    setMessages([])
+    setLoginError('')
+    setAuthStatus('loggedOut')
+  }
+
   // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
   const requestReply = async (history: ChatMessage[]) => {
     setIsLoading(true)
@@ -146,6 +156,9 @@ function App() {
     <div className="app">
       <header className="app-header">
         <h1>AID</h1>
+        {authStatus === 'loggedIn' && (
+          <HeaderMenu onLogout={handleLogout} isLogoutDisabled={isLoading} />
+        )}
       </header>
       <main className="app-main">
         {authStatus === 'loggedIn' && (
