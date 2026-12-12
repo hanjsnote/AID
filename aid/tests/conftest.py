@@ -2,6 +2,13 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from fastapi.testclient import TestClient
+
+from aid.auth.password import hash_password
+from aid.auth.rate_limit import reset_attempts
+from aid.db.database import Base, get_db
+from aid.db.models import User
+from aid.server import app
 
 # 테스트 전체에서 쓰는 공용 준비물: SQLite 메모리 DB 엔진과 세션
 
@@ -29,3 +36,30 @@ def db_session(db_engine):
     session = sessionmaker(bind=db_engine)()
     yield session
     session.close()
+
+@pytest.fixture
+def create_user(db_session):
+    """테스트용 사용자를 만들어 주는 함수를 돌려줌 (비밀번호는 해시로 저장)"""
+
+    def make(username, password, role="staff", is_active=True):
+        user = User(
+            username=username,
+            password_hash=hash_password(password),
+            role=role,
+            is_active=is_active,
+        )
+        db_session.add(user)
+        db_session.commit()
+        return user
+
+    return make
+
+@pytest.fixture
+def api_client(db_engine, db_session):
+    """테스트 DB를 쓰고 시도 기록을 비운 API 클라이언트 (https 주소라 Secure 쿠키가 전송됨)"""
+    Base.metadata.create_all(db_engine)
+    app.dependency_overrides[get_db] = lambda: db_session
+    reset_attempts()
+    yield TestClient(app, base_url="https://testserver")
+    app.dependency_overrides.clear()
+    reset_attempts()
