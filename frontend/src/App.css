@@ -63,6 +63,14 @@ body {
   padding-bottom: 16px;
 }
 
+/* 대화를 불러오지 못했을 때의 안내 문구 */
+.load-error {
+  margin: 0 0 16px;
+  color: #e5484d;
+  font-size: 14px;
+  text-align: center;
+}
+
 /* 메시지 한 줄: 메시지 사이 간격과 글자 크기 */
 .chat-message {
   margin-bottom: 24px;
