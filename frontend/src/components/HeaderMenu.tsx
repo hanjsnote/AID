@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from 'react'
+
+// 헤더 오른쪽의 ⋯ 메뉴 버튼과 드롭다운(지금은 로그아웃 항목만 있음)
+
+// 메뉴가 받는 값: 로그아웃 동작과 로그아웃 항목 비활성 여부
+type HeaderMenuProps = {
+  onLogout: () => void
+  isLogoutDisabled: boolean
+}
+
+// ⋯ 버튼을 누르면 메뉴가 열리고, 바깥 클릭·Esc·항목 클릭으로 닫힘
+function HeaderMenu({ onLogout, isLogoutDisabled }: HeaderMenuProps) {
+  // 메뉴가 열려 있는지 저장
+  const [isOpen, setIsOpen] = useState(false)
+
+  // 바깥 클릭인지 판단하기 위한 메뉴 영역
+  const wrapperRef = useRef<HTMLDivElement>(null)
+
+  // 메뉴가 열려 있을 때만 바깥 클릭·Esc 감시를 켜고, 닫히면 해제
+  useEffect(() => {
+    if (!isOpen) return
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+        setIsOpen(false)
+      }
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false)
+    }
+
+    document.addEventListener('mousedown', handleMouseDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isOpen])
+
+  // 로그아웃 항목을 누르면 메뉴를 닫고 로그아웃 실행
+  const handleLogoutClick = () => {
+    setIsOpen(false)
+    onLogout()
+  }
+
+  return (
+    <div className="menu-wrapper" ref={wrapperRef}>
+      <button
+        type="button"
+        className="menu-button"
+        aria-label="메뉴"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+      >
+        ⋯
+      </button>
+      {isOpen && (
+        <div className="menu-dropdown" role="menu">
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            disabled={isLogoutDisabled}
+            onClick={handleLogoutClick}
+          >
+            로그아웃
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default HeaderMenu
