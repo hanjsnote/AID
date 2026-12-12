@@ -1,22 +1,15 @@
 import os
-import logging
 
-from typing import Literal
-from openai import OpenAIError
 from pathlib import Path
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
 from aid.engine.pattern_engine import get_patterns
 from aid.db.database import init_db
-from aid.db.models import User
 from aid.auth.router import router as auth_router
-from aid.auth.session import get_current_user
 from aid.messages.router import router as messages_router
-from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
 
@@ -43,38 +36,6 @@ app = FastAPI(
 )
 
 DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-logger = logging.getLogger(__name__)
-
-class Message(BaseModel):
-    """대화 한 줄 (누가 무슨 말을 했는지)"""
-
-    role: Literal["user", "assistant"]
-    content: str = Field(max_length=MAX_CONTENT_LENGTH)
-
-class ChatRequest(BaseModel):
-    """프론트가 보내는 요청 데이터"""
-
-    messages: list[Message] = Field(min_length=1)
-
-class ChatResponse(BaseModel):
-    """서버가 돌려주는 응답 데이터"""
-
-    reply: str
-
-@app.post("/api/chat")
-def chat(request: ChatRequest, current_user: User = Depends(get_current_user)) -> ChatResponse:
-    """로그인한 사용자의 최근 대화를 보내 AI 답변을 돌려줌"""
-    recent = request.messages[-MAX_HISTORY:]
-    history = [message.model_dump() for message in recent]
-
-    try:
-        reply = make_reply(history)
-    except OpenAIError as error:
-        logger.error("OpenAI 호출 실패: %s", type(error).__name__)
-        raise HTTPException(status_code=502, detail="AI 답변 생성 실패")
-
-    return ChatResponse(reply=reply)
 
 app.include_router(auth_router)
 app.include_router(messages_router)

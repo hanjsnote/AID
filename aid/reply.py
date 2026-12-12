@@ -5,7 +5,7 @@ from aid.engine.pattern_engine import get_patterns, diagnose
 from aid.engine.chat_flow import plan_reply, build_message
 from aid.llm.extractor import extract_directions
 
-# 대화 기록을 받아 답변 글을 만드는 파일 (/api/chat과 /api/messages가 함께 씀)
+# 대화 기록을 받아 답변 글을 만드는 파일 (/api/messages가 씀)
 
 MAX_HISTORY = 20
 MAX_CONTENT_LENGTH = 8000

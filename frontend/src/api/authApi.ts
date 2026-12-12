@@ -22,7 +22,7 @@ export class LockedError extends Error {
   }
 }
 
-// 로그인이 안 되어 있거나 세션이 만료됐을 때(/me, /chat 401) 에러
+// 로그인이 안 되어 있거나 세션이 만료됐을 때(/me, /api/messages 401) 에러
 export class SessionExpiredError extends Error {
   constructor() {
     super('로그인이 필요함')
