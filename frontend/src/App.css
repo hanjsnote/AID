@@ -258,3 +258,108 @@ body {
 .menu-item:disabled:hover {
   background: transparent;
 }
+
+/* 화면 전체를 어둡게 덮고 모달을 가운데에 배치 */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 100;
+}
+
+/* 모달 상자 */
+.modal {
+  position: relative;
+  width: 360px;
+  max-width: calc(100% - 40px);
+  padding: 32px 28px 24px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
+}
+
+/* 모달 제목 */
+.modal-title {
+  margin: 0 0 20px 0;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* 확인 모달의 질문 문구 */
+.confirm-message {
+  margin: 8px 0 20px;
+  font-size: 14px;
+  color: #333;
+  text-align: center;
+}
+
+/* 확인 모달의 실패 안내 문구 (로그인 오류와 같은 색) */
+.confirm-error {
+  margin: -8px 0 20px;
+  color: #e5484d;
+  font-size: 14px;
+  text-align: center;
+}
+
+/* 취소·확인 버튼을 오른쪽에 나란히 배치 */
+.confirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 취소 버튼 */
+.confirm-cancel-button {
+  min-width: 72px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid #dddddd;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 빨간 확인 버튼 */
+.confirm-ok-button {
+  min-width: 72px;
+  height: 34px;
+  border-radius: 999px;
+  border: none;
+  background: #d32f2f;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 취소 버튼에 마우스를 올리면 배경 표시 */
+.confirm-cancel-button:hover {
+  background: #f5f5f5;
+}
+
+/* 확인 버튼에 마우스를 올리면 더 진하게 */
+.confirm-ok-button:hover {
+  background: #b71c1c;
+}
+
+/* 요청 중에는 두 버튼을 흐리게 표시 */
+.confirm-cancel-button:disabled,
+.confirm-ok-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 비활성 취소 버튼은 hover 색 변화 없음 */
+.confirm-cancel-button:disabled:hover {
+  background: #ffffff;
+}
+
+/* 비활성 확인 버튼은 hover 색 변화 없음 */
+.confirm-ok-button:disabled:hover {
+  background: #d32f2f;
+}

@@ -4,10 +4,11 @@ import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { fetchMessages, postMessage } from './api/messagesApi'
+import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
+import ConfirmModal from './components/ConfirmModal'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -55,6 +56,15 @@ function App() {
 
   // 로그인 요청 중인지 저장 (중복 클릭 방지)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
+
+  // 대화 내역 삭제 확인 모달이 열려 있는지 저장
+  const [isClearModalOpen, setIsClearModalOpen] = useState(false)
+
+  // 대화 내역 삭제를 요청 중인지 저장
+  const [isClearing, setIsClearing] = useState(false)
+
+  // 삭제에 실패했을 때 모달에 보여줄 안내 문구
+  const [clearError, setClearError] = useState('')
 
   // 처음 들어오면 로그인 상태를 확인하고, 로그인돼 있으면 내 대화를 불러옴
   useEffect(() => {
@@ -131,7 +141,44 @@ function App() {
     setMessages([])
     setLoadFailed(false)
     setLoginError('')
+    setIsClearModalOpen(false)
+    setIsClearing(false)
+    setClearError('')
     setAuthStatus('loggedOut')
+  }
+
+  // 이전 실패 문구를 지우고 삭제 확인 모달을 엶
+  const handleOpenClearModal = () => {
+    setClearError('')
+    setIsClearModalOpen(true)
+  }
+
+  // 삭제하지 않고 모달을 닫음
+  const handleCancelClear = () => {
+    setIsClearModalOpen(false)
+  }
+
+  // 서버의 내 대화를 지우고 화면 대화를 비움. 세션 만료면 로그인 화면으로, 그 밖의 실패면 모달에 안내
+  const handleConfirmClear = async () => {
+    setIsClearing(true)
+    setClearError('')
+
+    try {
+      await deleteMessages()
+      setMessages([])
+      setLoadFailed(false)
+      setIsClearModalOpen(false)
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        setIsClearModalOpen(false)
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+      } else {
+        setClearError('삭제하지 못했어요. 잠시 후 다시 시도해 주세요.')
+      }
+    } finally {
+      setIsClearing(false)
+    }
   }
 
   // 질문을 서버에 보냄. 성공하면 임시 질문을 저장된 질문으로 바꾸고 답변을 추가, 실패하면 안내 문구를 추가
@@ -189,7 +236,12 @@ function App() {
       <header className="app-header">
         <h1>AID</h1>
         {authStatus === 'loggedIn' && (
-          <HeaderMenu onLogout={handleLogout} isLogoutDisabled={isLoading} />
+          <HeaderMenu
+            onLogout={handleLogout}
+            isLogoutDisabled={isLoading}
+            onClearMessages={handleOpenClearModal}
+            isClearDisabled={isLoading || !hasMessages}
+          />
         )}
       </header>
       <main className="app-main">
@@ -199,13 +251,24 @@ function App() {
               <p className="load-error">대화 내역을 불러오지 못했어요. 새로고침해 주세요.</p>
             )}
             {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
-            <ChatInput onSend={handleSend} isLoading={isLoading} />
+            <ChatInput onSend={handleSend} isLoading={isLoading || isClearing} />
           </div>
         )}
         {authStatus === 'loggedOut' && (
           <LoginForm onSubmit={handleLogin} errorMessage={loginError} isSubmitting={isLoggingIn} />
         )}
-      </main> 
+      </main>
+      <ConfirmModal
+        isOpen={isClearModalOpen}
+        title="대화 내역 삭제"
+        message="대화 내역을 모두 삭제할까요? 진단 기록과 피드백은 남습니다."
+        confirmText="삭제"
+        cancelText="취소"
+        onConfirm={handleConfirmClear}
+        onCancel={handleCancelClear}
+        isConfirming={isClearing}
+        errorMessage={clearError}
+      />
     </div>
   )
 }

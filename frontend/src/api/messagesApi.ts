@@ -1,7 +1,7 @@
 import type { ChatMessage } from '../types/chat'
 import { SessionExpiredError } from './authApi'
 
-// 서버에 저장된 대화를 불러오고, 새 질문을 보내는 API를 호출하는 파일
+// 서버에 저장된 대화를 불러오고, 새 질문을 보내고, 대화를 지우는 API를 호출하는 파일
 
 // 서버가 돌려주는 대화 한 줄의 모양
 type ServerMessage = {
@@ -58,4 +58,10 @@ export async function postMessage(
     userMessage: toChatMessage(data.userMessage),
     assistantMessage: toChatMessage(data.assistantMessage),
   }
+}
+
+// 서버에 저장된 내 대화를 모두 지움 (성공하면 204, 돌려받는 내용 없음)
+export async function deleteMessages(): Promise<void> {
+  const response = await fetch('/api/messages', { method: 'DELETE' })
+  checkResponse(response)
 }
