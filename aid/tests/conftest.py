@@ -63,3 +63,11 @@ def api_client(db_engine, db_session):
     yield TestClient(app, base_url="https://testserver")
     app.dependency_overrides.clear()
     reset_attempts()
+
+@pytest.fixture
+def logged_in_client(api_client, create_user):
+    """tester 계정을 만들고 로그인까지 마친 API 클라이언트 (세션 쿠키가 담겨 있음)"""
+    create_user("tester", "test1234")
+    response = api_client.post("/api/auth/login", json={"username": "tester", "password": "test1234"})
+    assert response.status_code == 204
+    return api_client
