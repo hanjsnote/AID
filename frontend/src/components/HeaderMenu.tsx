@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 
-// 헤더 오른쪽의 ⋯ 메뉴 버튼과 드롭다운(지금은 로그아웃 항목만 있음)
+// 헤더 오른쪽의 ⋯ 메뉴 버튼과 드롭다운(로그아웃, 대화 내역 삭제)
 
-// 메뉴가 받는 값: 로그아웃 동작과 로그아웃 항목 비활성 여부
+// 메뉴가 받는 값: 항목별 동작과 비활성 여부
 type HeaderMenuProps = {
   onLogout: () => void
   isLogoutDisabled: boolean
+  onClearMessages: () => void
+  isClearDisabled: boolean
 }
 
 // ⋯ 버튼을 누르면 메뉴가 열리고, 바깥 클릭·Esc·항목 클릭으로 닫힘
-function HeaderMenu({ onLogout, isLogoutDisabled }: HeaderMenuProps) {
+function HeaderMenu({
+  onLogout,
+  isLogoutDisabled,
+  onClearMessages,
+  isClearDisabled,
+}: HeaderMenuProps) {
   // 메뉴가 열려 있는지 저장
   const [isOpen, setIsOpen] = useState(false)
 
@@ -45,6 +52,12 @@ function HeaderMenu({ onLogout, isLogoutDisabled }: HeaderMenuProps) {
     onLogout()
   }
 
+  // 대화 내역 삭제 항목을 누르면 메뉴를 닫고 삭제 확인을 요청
+  const handleClearClick = () => {
+    setIsOpen(false)
+    onClearMessages()
+  }
+
   return (
     <div className="menu-wrapper" ref={wrapperRef}>
       <button
@@ -67,6 +80,15 @@ function HeaderMenu({ onLogout, isLogoutDisabled }: HeaderMenuProps) {
             onClick={handleLogoutClick}
           >
             로그아웃
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            disabled={isClearDisabled}
+            onClick={handleClearClick}
+          >
+            대화 내역 삭제
           </button>
         </div>
       )}

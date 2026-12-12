@@ -4,11 +4,11 @@ import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
 import MessageList from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { sendChat } from './api/chatApi'
+import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
-import type { ApiMessage } from './api/chatApi'
+import ConfirmModal from './components/ConfirmModal'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -26,14 +26,14 @@ function toLoginMessage(error: unknown): string {
   return '확인하지 못했어요. 잠시 후 다시 시도해 주세요.'
 }
 
-// 화면의 대화 목록에서 에러 안내를 빼고 서버에 보낼 모양으로 바꿈
-function toApiMessages(messages: ChatMessage[]): ApiMessage[] {
-  return messages
-    .filter((message) => !message.isError)
-    .map((message) => ({
-      role: message.role,
-      content: message.role === 'assistant' ? message.text.slice(0, 8000) : message.text, // 앞 8,000 글자까지
-    }))
+// 내 대화를 불러옴. 세션 만료는 그대로 던지고, 그 밖의 실패는 빈 대화와 실패 표시를 돌려줌
+async function loadConversation(): Promise<{ messages: ChatMessage[]; loadFailed: boolean }> {
+  try {
+    return { messages: await fetchMessages(), loadFailed: false }
+  } catch (error) {
+    if (error instanceof SessionExpiredError) throw error
+    return { messages: [], loadFailed: true }
+  }
 }
 
 function App() {
@@ -41,6 +41,9 @@ function App() {
 
   // 답장을 기다리는 중인지 저장
   const [isLoading, setIsLoading] = useState(false)
+
+  // 저장된 대화를 불러오지 못했는지 저장
+  const [loadFailed, setLoadFailed] = useState(false)
 
   // 로그인 상태: 확인 중 / 로그아웃 / 로그인
   const [authStatus, setAuthStatus] = useState<'checking' | 'loggedOut' | 'loggedIn'>('checking')
@@ -54,26 +57,50 @@ function App() {
   // 로그인 요청 중인지 저장 (중복 클릭 방지)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
 
-  // 처음 들어오면 이미 로그인된 상태인지 서버에 확인
+  // 대화 내역 삭제 확인 모달이 열려 있는지 저장
+  const [isClearModalOpen, setIsClearModalOpen] = useState(false)
+
+  // 대화 내역 삭제를 요청 중인지 저장
+  const [isClearing, setIsClearing] = useState(false)
+
+  // 삭제에 실패했을 때 모달에 보여줄 안내 문구
+  const [clearError, setClearError] = useState('')
+
+  // 처음 들어오면 로그인 상태를 확인하고, 로그인돼 있으면 내 대화를 불러옴
   useEffect(() => {
     let ignore = false
 
-    fetchMe()
-      .then((user) => {
+    const start = async () => {
+      let user: CurrentUser
+      try {
+        user = await fetchMe()
+      } catch {
+        if (!ignore) setAuthStatus('loggedOut')
+        return
+      }
+
+      try {
+        const conversation = await loadConversation()
         if (ignore) return
         setCurrentUser(user)
+        setMessages(conversation.messages)
+        setLoadFailed(conversation.loadFailed)
         setAuthStatus('loggedIn')
-      })
-      .catch(() => {
-        if (!ignore) setAuthStatus('loggedOut')
-      })
+      } catch {
+        if (ignore) return
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+      }
+    }
+
+    start()
 
     return () => {
       ignore = true
     }
   }, [])
 
-  // 아이디·비밀번호로 로그인하고, 성공하면 사용자 정보를 저장한 뒤 채팅 화면으로 전환
+  // 아이디·비밀번호로 로그인하고, 필요하면 내 대화를 불러온 뒤 채팅 화면으로 전환
   const handleLogin = async (username: string, password: string) => {
     setLoginError('')
     setIsLoggingIn(true)
@@ -82,9 +109,20 @@ function App() {
       await login(username, password)
       const user = await fetchMe()
 
-      // 이전과 다른 사용자가 로그인하면 이전 대화를 지움
-      if (currentUser && currentUser.username !== user.username) {
-        setMessages([])
+      // 세션 만료 뒤 같은 계정으로 돌아오면 화면의 대화를 그대로 둠
+      if (currentUser?.username !== user.username) {
+        try {
+          const conversation = await loadConversation()
+          setMessages(conversation.messages)
+          setLoadFailed(conversation.loadFailed)
+        } catch {
+          // 불러오는 중에 만료되면, 다음 로그인 때 다시 불러오도록 사용자와 대화를 비움
+          setCurrentUser(null)
+          setMessages([])
+          setLoadFailed(false)
+          setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+          return
+        }
       }
 
       setCurrentUser(user)
@@ -101,17 +139,58 @@ function App() {
     await logout()
     setCurrentUser(null)
     setMessages([])
+    setLoadFailed(false)
     setLoginError('')
+    setIsClearModalOpen(false)
+    setIsClearing(false)
+    setClearError('')
     setAuthStatus('loggedOut')
   }
 
-  // 서버에 메시지를 보내고 받은 답장(실패시 안내 문구)을 대화 목록에 추가
-  const requestReply = async (history: ChatMessage[]) => {
+  // 이전 실패 문구를 지우고 삭제 확인 모달을 엶
+  const handleOpenClearModal = () => {
+    setClearError('')
+    setIsClearModalOpen(true)
+  }
+
+  // 삭제하지 않고 모달을 닫음
+  const handleCancelClear = () => {
+    setIsClearModalOpen(false)
+  }
+
+  // 서버의 내 대화를 지우고 화면 대화를 비움. 세션 만료면 로그인 화면으로, 그 밖의 실패면 모달에 안내
+  const handleConfirmClear = async () => {
+    setIsClearing(true)
+    setClearError('')
+
+    try {
+      await deleteMessages()
+      setMessages([])
+      setLoadFailed(false)
+      setIsClearModalOpen(false)
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        setIsClearModalOpen(false)
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+      } else {
+        setClearError('삭제하지 못했어요. 잠시 후 다시 시도해 주세요.')
+      }
+    } finally {
+      setIsClearing(false)
+    }
+  }
+
+  // 질문을 서버에 보냄. 성공하면 임시 질문을 저장된 질문으로 바꾸고 답변을 추가, 실패하면 안내 문구를 추가
+  const requestReply = async (text: string, tempId: number) => {
     setIsLoading(true)
 
     try {
-      const reply = await sendChat(toApiMessages(history))
-      setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', text: reply }])
+      const { userMessage, assistantMessage } = await postMessage(text)
+      setMessages((prev) => [
+        ...prev.map((message) => (message.id === tempId ? userMessage : message)),
+        assistantMessage,
+      ])
     } catch (error) {
       let errorText = '답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.'
 
@@ -132,12 +211,12 @@ function App() {
   }
 
   // 메시지를 전송하면 실행된다.
-  // 사용자의 메시지를 먼저 화면에 추가하고, 서버에서 받은 답장을 이어서 추가한다.
+  // 사용자의 메시지를 임시 id로 먼저 화면에 추가하고, 서버에 새 질문만 보낸다.
   const handleSend = async (text: string) => {
-  const userMessage: ChatMessage = { id: Date.now(), role: 'user', text }
-  setMessages((prev) => [...prev, userMessage])
-  await requestReply([...messages, userMessage])
-}
+    const tempId = Date.now()
+    setMessages((prev) => [...prev, { id: tempId, role: 'user', text }])
+    await requestReply(text, tempId)
+  }
 
   // 다시 시도 버튼을 누르면 실패한 질문을 서버에 다시 요청
   const handleRetry = async (errorId: number) => {
@@ -146,7 +225,7 @@ function App() {
     if (!question) return
 
     setMessages((prev) => prev.filter((message) => message.id !== errorId))
-    await requestReply(messages.slice(0, errorIndex)) // 에러 말풍선 앞까지만
+    await requestReply(question.text, question.id)
   }
 
   // 주고받은 메시지가 하나라도 있는지 확인
@@ -157,20 +236,39 @@ function App() {
       <header className="app-header">
         <h1>AID</h1>
         {authStatus === 'loggedIn' && (
-          <HeaderMenu onLogout={handleLogout} isLogoutDisabled={isLoading} />
+          <HeaderMenu
+            onLogout={handleLogout}
+            isLogoutDisabled={isLoading}
+            onClearMessages={handleOpenClearModal}
+            isClearDisabled={isLoading || !hasMessages}
+          />
         )}
       </header>
       <main className="app-main">
         {authStatus === 'loggedIn' && (
           <div className="chat-layout">
+            {loadFailed && (
+              <p className="load-error">대화 내역을 불러오지 못했어요. 새로고침해 주세요.</p>
+            )}
             {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
-            <ChatInput onSend={handleSend} isLoading={isLoading} />
+            <ChatInput onSend={handleSend} isLoading={isLoading || isClearing} />
           </div>
         )}
         {authStatus === 'loggedOut' && (
           <LoginForm onSubmit={handleLogin} errorMessage={loginError} isSubmitting={isLoggingIn} />
         )}
-      </main> 
+      </main>
+      <ConfirmModal
+        isOpen={isClearModalOpen}
+        title="대화 내역 삭제"
+        message="대화 내역을 모두 삭제할까요? 진단 기록과 피드백은 남습니다."
+        confirmText="삭제"
+        cancelText="취소"
+        onConfirm={handleConfirmClear}
+        onCancel={handleCancelClear}
+        isConfirming={isClearing}
+        errorMessage={clearError}
+      />
     </div>
   )
 }
