@@ -4,7 +4,8 @@ from sqlalchemy import select
 
 from aid.db.models import Diagnosis, Feedback, User, now_utc
 
-# 진단을 실행 목록에 추가하고 빼는 API(/api/diagnoses/{id}/record)를 확인하는 테스트
+# 진단을 실행 목록에 추가하고 빼는 API(/api/diagnoses/{id}/record)와
+# 효과를 선택하고 되돌리는 API(/api/diagnoses/{id}/feedback)를 확인하는 테스트
 
 PATTERN_ID = "T-0001"
 
@@ -227,3 +228,162 @@ def test_master_cancel_other_unrecorded_returns_404(master_client, db_session, o
     response = master_client.delete(record_url(diagnosis.id))
 
     assert response.status_code == 404
+
+
+def feedback_url(diagnosis_id):
+    """진단 1건의 효과 선택 API 주소를 만듦"""
+    return f"/api/diagnoses/{diagnosis_id}/feedback"
+
+
+# 직원이 자기 실행 목록 진단에 효과를 선택하면 저장되는지 확인
+def test_feedback_on_own_recorded_returns_201(logged_in_client, db_session, tester):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+
+    response = logged_in_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["result"] == "effective"
+    assert body["username"] == "tester"
+    assert body["createdAt"].endswith("Z")
+    assert [feedback.user_id for feedback in all_feedbacks(db_session)] == [tester.id]
+
+
+# 로그인 없이 선택하면 401인지 확인
+def test_feedback_requires_login(api_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+
+    response = api_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 401
+
+
+# 허용되지 않은 결과 값이면 422인지 확인
+def test_feedback_invalid_result_returns_422(logged_in_client, db_session, tester):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+
+    response = logged_in_client.post(feedback_url(diagnosis.id), json={"result": "good"})
+
+    assert response.status_code == 422
+    assert all_feedbacks(db_session) == []
+
+
+# 실행 목록에 없는 진단에 선택하면 409인지 확인
+def test_feedback_on_unrecorded_returns_409(logged_in_client, db_session, tester):
+    diagnosis = add_diagnosis(db_session, tester)
+
+    response = logged_in_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "실행 목록에 없는 진단이에요"
+    assert all_feedbacks(db_session) == []
+
+
+# 직원이 남의 진단에 선택하면 404인지 확인
+def test_feedback_on_other_staff_returns_404(logged_in_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+
+    response = logged_in_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 404
+    assert all_feedbacks(db_session) == []
+
+
+# 이미 선택한 진단에 다시 선택하면 409이고 처음 결과가 유지되는지 확인
+def test_feedback_twice_returns_409(logged_in_client, db_session, tester):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+    add_feedback(db_session, diagnosis)
+
+    response = logged_in_client.post(feedback_url(diagnosis.id), json={"result": "not_effective"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "이미 효과를 선택한 진단이에요"
+    assert [feedback.result for feedback in all_feedbacks(db_session)] == ["effective"]
+
+
+# 마스터가 직원의 실행 목록 진단에 대신 선택하면 누른 사람이 마스터로 저장되는지 확인
+def test_master_feedback_on_staff_recorded_returns_201(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+
+    response = master_client.post(feedback_url(diagnosis.id), json={"result": "not_effective"})
+
+    assert response.status_code == 201
+    assert response.json()["username"] == "boss"
+    master = get_user(db_session, "boss")
+    assert [feedback.user_id for feedback in all_feedbacks(db_session)] == [master.id]
+
+
+# 마스터가 직원의 미기록 진단에 선택하면 404인지 확인
+def test_master_feedback_on_staff_unrecorded_returns_404(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other)
+
+    response = master_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 404
+
+
+# 마스터가 되돌리면 피드백만 삭제되고 실행 목록에는 남는지 확인
+def test_master_undo_feedback_deletes_row(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+    add_feedback(db_session, diagnosis)
+
+    response = master_client.delete(feedback_url(diagnosis.id))
+
+    assert response.status_code == 204
+    assert reload(db_session, diagnosis).recorded_at is not None
+    assert all_feedbacks(db_session) == []
+
+
+# 직원이 되돌리면 403이고 피드백이 남는지 확인
+def test_staff_undo_feedback_returns_403(logged_in_client, db_session, tester):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+    add_feedback(db_session, diagnosis)
+
+    response = logged_in_client.delete(feedback_url(diagnosis.id))
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "마스터만 되돌릴 수 있어요"
+    assert len(all_feedbacks(db_session)) == 1
+
+
+# 피드백이 없는 진단을 되돌리면 409인지 확인
+def test_undo_without_feedback_returns_409(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+
+    response = master_client.delete(feedback_url(diagnosis.id))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "선택된 효과가 없는 진단이에요"
+
+
+# 마스터가 직원의 미기록 진단을 되돌리면 404인지 확인
+def test_master_undo_on_staff_unrecorded_returns_404(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other)
+
+    response = master_client.delete(feedback_url(diagnosis.id))
+
+    assert response.status_code == 404
+
+
+# 로그인 없이 되돌리면 401인지 확인
+def test_undo_feedback_requires_login(api_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+
+    response = api_client.delete(feedback_url(diagnosis.id))
+
+    assert response.status_code == 401
+
+
+# 직원의 효과 있음을 마스터가 되돌리고 효과 없음으로 다시 누르면 새 결과로 저장되는지 확인
+def test_master_feedback_again_after_undo(master_client, db_session, other):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+    add_feedback(db_session, diagnosis)
+
+    undo_response = master_client.delete(feedback_url(diagnosis.id))
+    response = master_client.post(feedback_url(diagnosis.id), json={"result": "not_effective"})
+
+    assert undo_response.status_code == 204
+    assert response.status_code == 201
+    master = get_user(db_session, "boss")
+    saved = [(feedback.result, feedback.user_id) for feedback in all_feedbacks(db_session)]
+    assert saved == [("not_effective", master.id)]

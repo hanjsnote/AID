@@ -1,15 +1,43 @@
+from datetime import datetime, timezone
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
 from aid.db.models import Diagnosis, Feedback, User, now_utc
 
-# 진단을 실행 목록에 추가하고 빼는 API를 모아 둔 파일
+# 진단을 실행 목록에 추가하고 빼는 API와, 효과를 선택하고 되돌리는 API를 모아 둔 파일
 # (recorded_at이 비어 있으면 실행 목록에 없는 진단이다)
 
 router = APIRouter(prefix="/api/diagnoses")
+
+ALREADY_SELECTED = "이미 효과를 선택한 진단이에요"
+
+
+class FeedbackCreate(BaseModel):
+    """효과를 선택할 때의 데이터"""
+
+    result: Literal["effective", "not_effective"]
+
+
+class FeedbackOut(BaseModel):
+    """화면에 돌려주는 선택 결과"""
+
+    result: str
+    username: str
+    createdAt: datetime
+
+
+def as_utc(value: datetime) -> datetime:
+    """시각에 timezone이 없으면 UTC를 붙임"""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 def get_visible_diagnosis(db: Session, diagnosis_id: int, user: User) -> Diagnosis:
@@ -86,5 +114,56 @@ def cancel_record(
         db.delete(feedback)
 
     diagnosis.recorded_at = None
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/{diagnosis_id}/feedback", status_code=201)
+def create_feedback(
+    diagnosis_id: int,
+    body: FeedbackCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FeedbackOut:
+    """실행 목록에 있는 진단의 효과를 선택함 (진단당 1번)"""
+    diagnosis = get_visible_diagnosis(db, diagnosis_id, current_user)
+
+    if diagnosis.recorded_at is None:
+        raise HTTPException(status_code=409, detail="실행 목록에 없는 진단이에요")
+    if get_feedback(db, diagnosis.id) is not None:
+        raise HTTPException(status_code=409, detail=ALREADY_SELECTED)
+
+    feedback = Feedback(diagnosis_id=diagnosis.id, result=body.result, user_id=current_user.id)
+    db.add(feedback)
+    try:
+        db.commit()
+    except IntegrityError:
+        # 거의 동시에 두 번 눌려 먼저 저장된 선택이 있는 경우
+        db.rollback()
+        raise HTTPException(status_code=409, detail=ALREADY_SELECTED)
+
+    return FeedbackOut(
+        result=feedback.result,
+        username=current_user.username,
+        createdAt=as_utc(feedback.created_at),
+    )
+
+
+@router.delete("/{diagnosis_id}/feedback", status_code=204)
+def undo_feedback(
+    diagnosis_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """선택한 효과를 되돌림 (마스터만 가능, 진단은 실행 목록에 남음)"""
+    if current_user.role != "master":
+        raise HTTPException(status_code=403, detail="마스터만 되돌릴 수 있어요")
+
+    diagnosis = get_visible_diagnosis(db, diagnosis_id, current_user)
+    feedback = get_feedback(db, diagnosis.id)
+    if feedback is None:
+        raise HTTPException(status_code=409, detail="선택된 효과가 없는 진단이에요")
+
+    db.delete(feedback)
     db.commit()
     return Response(status_code=204)
