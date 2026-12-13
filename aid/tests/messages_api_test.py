@@ -5,6 +5,7 @@ from openai import OpenAIError
 from sqlalchemy import select
 
 from aid.db.models import Diagnosis, Message, User
+from aid.reply import DiagnosisResult, ReplyResult
 
 # 대화 저장·불러오기·삭제 API(/api/messages)를 확인하는 테스트
 
@@ -19,7 +20,7 @@ def received_histories(monkeypatch):
 
     def fake_make_reply(history):
         received.append(list(history))
-        return "답변"
+        return ReplyResult(text="답변", diagnosis=None)
 
     monkeypatch.setattr("aid.messages.router.make_reply", fake_make_reply)
     return received
@@ -222,3 +223,72 @@ def test_delete_messages_keeps_diagnosis(logged_in_client, db_session):
     saved = db_session.get(Diagnosis, diagnosis_id)
     assert saved is not None
     assert saved.message_id is None
+
+
+def all_diagnoses(db_session):
+    """DB의 모든 진단 기록을 가져옴"""
+    return db_session.scalars(select(Diagnosis)).all()
+
+
+def use_diagnosis_reply(monkeypatch):
+    """make_reply가 진단이 담긴 답변을 돌려주게 바꿈"""
+    diagnosis = DiagnosisResult(pattern_id="T-0001", directions={"클릭수": "↑ 상승"})
+    monkeypatch.setattr(
+        "aid.messages.router.make_reply",
+        lambda history: ReplyResult(text="진단 답변", diagnosis=diagnosis),
+    )
+
+
+# 진단 답변을 받는 질문을 보내면 답변 id가 연결된 진단 1행이 저장되는지 확인
+def test_post_message_saves_diagnosis_when_matched(logged_in_client, db_session, monkeypatch):
+    use_diagnosis_reply(monkeypatch)
+
+    response = logged_in_client.post(URL, json={"content": "지표 질문"})
+
+    assert response.status_code == 201
+    assert set(response.json()) == {"userMessage", "assistantMessage"}
+
+    saved = all_diagnoses(db_session)
+    assert len(saved) == 1
+    assert saved[0].user_id == get_user(db_session, "tester").id
+    assert saved[0].message_id == response.json()["assistantMessage"]["id"]
+    assert saved[0].pattern_id == "T-0001"
+    assert saved[0].directions == {"클릭수": "↑ 상승"}
+    assert saved[0].source == "chat"
+    assert saved[0].recorded_at is None
+
+
+# 진단이 없는 답변이면 진단이 저장되지 않는지 확인
+def test_post_message_saves_no_diagnosis_for_plain_reply(logged_in_client, db_session):
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 201
+    assert all_diagnoses(db_session) == []
+
+
+# GPT 호출이 실패하면 502이고 메시지와 진단이 모두 저장되지 않는지 확인
+def test_post_message_saves_nothing_on_openai_error(logged_in_client, db_session, monkeypatch):
+    def fake_make_reply(history):
+        raise OpenAIError("fail")
+
+    monkeypatch.setattr("aid.messages.router.make_reply", fake_make_reply)
+
+    response = logged_in_client.post(URL, json={"content": "지표 질문"})
+
+    assert response.status_code == 502
+    assert all_messages(db_session) == []
+    assert all_diagnoses(db_session) == []
+
+
+# 진단 답변을 저장한 뒤 대화를 지우면 진단은 남고 message_id만 비는지 확인
+def test_delete_messages_keeps_posted_diagnosis(logged_in_client, db_session, monkeypatch):
+    use_diagnosis_reply(monkeypatch)
+    logged_in_client.post(URL, json={"content": "지표 질문"})
+
+    response = logged_in_client.delete(URL)
+
+    assert response.status_code == 204
+    db_session.expire_all()
+    saved = all_diagnoses(db_session)
+    assert len(saved) == 1
+    assert saved[0].message_id is None

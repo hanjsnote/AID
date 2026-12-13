@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
-from aid.db.models import Message, User
+from aid.db.models import Diagnosis, Message, User
 from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
 
 # 로그인한 사용자의 대화를 불러오고, 저장하고, 지우는 API를 모아 둔 파일
@@ -100,7 +100,7 @@ def post_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> PostMessageResponse:
-    """새 질문의 답변을 만들고, 성공하면 질문과 답변을 함께 저장해 돌려줌"""
+    """새 질문의 답변을 만들고, 성공하면 질문과 답변(진단이 있으면 진단도)을 함께 저장해 돌려줌"""
     history = build_history(db, current_user.id, body.content)
 
     try:
@@ -110,11 +110,24 @@ def post_message(
         raise HTTPException(status_code=502, detail="AI 답변 생성 실패")
 
     question = Message(user_id=current_user.id, role="user", content=body.content)
-    answer = Message(user_id=current_user.id, role="assistant", content=reply)
+    answer = Message(user_id=current_user.id, role="assistant", content=reply.text)
 
     db.add(question)
     db.flush()  # 질문의 id가 답변보다 먼저 정해지게 함
     db.add(answer)
+    db.flush()  # 진단에 연결할 답변의 id를 확보함
+
+    if reply.diagnosis is not None:
+        db.add(
+            Diagnosis(
+                user_id=current_user.id,
+                message_id=answer.id,
+                pattern_id=reply.diagnosis.pattern_id,
+                directions=reply.diagnosis.directions,
+                source="chat",
+            )
+        )
+
     db.commit()
 
     return PostMessageResponse(

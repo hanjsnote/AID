@@ -76,6 +76,7 @@ class Diagnosis(Base):
     directions: Mapped[dict] = mapped_column(JSON)
     source: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class Feedback(Base):
     """진단에 대한 피드백 (진단 1건당 최대 1개)"""
