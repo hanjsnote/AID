@@ -115,16 +115,15 @@ def test_record_already_recorded_returns_409(logged_in_client, db_session, teste
     assert response.json()["detail"] == "이미 실행 목록에 있는 진단이에요"
 
 
-# 효과 확인 전인 같은 패턴이 실행 목록에 있으면 409인지 확인
-def test_record_same_pattern_pending_returns_409(logged_in_client, db_session, tester):
+# 효과 확인 전인 같은 패턴 진단이 있어도 다른 진단은 실행 목록에 추가되는지 확인
+def test_record_same_pattern_pending_allowed(logged_in_client, db_session, tester):
     add_diagnosis(db_session, tester, recorded=True)
     diagnosis = add_diagnosis(db_session, tester)
 
     response = logged_in_client.post(record_url(diagnosis.id))
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == "효과 확인 전인 같은 진단이 이미 실행 목록에 있어요"
-    assert reload(db_session, diagnosis).recorded_at is None
+    assert response.status_code == 204
+    assert reload(db_session, diagnosis).recorded_at is not None
 
 
 # 같은 패턴이라도 피드백이 끝났으면 추가되는지 확인

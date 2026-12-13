@@ -74,23 +74,6 @@ def get_feedback(db: Session, diagnosis_id: int) -> Feedback | None:
     return db.scalar(select(Feedback).where(Feedback.diagnosis_id == diagnosis_id))
 
 
-def has_pending_same_pattern(db: Session, diagnosis: Diagnosis) -> bool:
-    """진단 주인의 실행 목록에, 효과 확인 전인 같은 패턴의 다른 진단이 있는지 확인"""
-    pending_id = db.scalar(
-        select(Diagnosis.id)
-        .outerjoin(Feedback, Feedback.diagnosis_id == Diagnosis.id)
-        .where(
-            Diagnosis.user_id == diagnosis.user_id,
-            Diagnosis.pattern_id == diagnosis.pattern_id,
-            Diagnosis.id != diagnosis.id,
-            Diagnosis.recorded_at.is_not(None),
-            Feedback.id.is_(None),
-        )
-        .limit(1)
-    )
-    return pending_id is not None
-
-
 @router.get("")
 def list_diagnoses(
     feedback: Literal["pending", "done"] | None = None,
@@ -150,15 +133,12 @@ def record_diagnosis(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """진단을 실행 목록에 추가함"""
+    """진단을 실행 목록에 추가함
+    (이미 실행 목록에 있는 진단이면 409, 같은 패턴의 다른 진단은 추가할 수 있음)"""
     diagnosis = get_visible_diagnosis(db, diagnosis_id, current_user)
 
     if diagnosis.recorded_at is not None:
         raise HTTPException(status_code=409, detail="이미 실행 목록에 있는 진단이에요")
-    if has_pending_same_pattern(db, diagnosis):
-        raise HTTPException(
-            status_code=409, detail="효과 확인 전인 같은 진단이 이미 실행 목록에 있어요"
-        )
 
     diagnosis.recorded_at = now_utc()
     db.commit()
