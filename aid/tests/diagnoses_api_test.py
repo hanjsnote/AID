@@ -159,6 +159,16 @@ def test_master_record_other_unrecorded_returns_404(master_client, db_session, o
     assert reload(db_session, diagnosis).recorded_at is None
 
 
+# 마스터가 본인의 미기록 진단을 실행 목록에 추가할 수 있는지 확인
+def test_master_record_own_diagnosis(master_client, db_session):
+    diagnosis = add_diagnosis(db_session, get_user(db_session, "boss"))
+
+    response = master_client.post(record_url(diagnosis.id))
+
+    assert response.status_code == 204
+    assert reload(db_session, diagnosis).recorded_at is not None
+
+
 # 직원이 피드백 전인 자기 진단을 빼면 recorded_at이 비워지는지 확인
 def test_cancel_record_clears_recorded_at(logged_in_client, db_session, tester):
     diagnosis = add_diagnosis(db_session, tester, recorded=True)
@@ -314,6 +324,18 @@ def test_master_feedback_on_staff_recorded_returns_201(master_client, db_session
     assert response.json()["username"] == "boss"
     master = get_user(db_session, "boss")
     assert [feedback.user_id for feedback in all_feedbacks(db_session)] == [master.id]
+
+
+# 마스터가 실행 목록에 있는 본인 진단에 효과를 선택할 수 있는지 확인
+def test_master_feedback_on_own_recorded(master_client, db_session):
+    diagnosis = add_diagnosis(db_session, get_user(db_session, "boss"), recorded=True)
+
+    response = master_client.post(feedback_url(diagnosis.id), json={"result": "effective"})
+
+    assert response.status_code == 201
+    assert response.json()["result"] == "effective"
+    assert response.json()["username"] == "boss"
+    assert len(all_feedbacks(db_session)) == 1
 
 
 # 마스터가 직원의 미기록 진단에 선택하면 404인지 확인

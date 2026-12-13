@@ -292,3 +292,82 @@ def test_delete_messages_keeps_posted_diagnosis(logged_in_client, db_session, mo
     saved = all_diagnoses(db_session)
     assert len(saved) == 1
     assert saved[0].message_id is None
+
+
+def add_diagnosis(db_session, message, recorded_at=None):
+    """메시지에 연결된 진단을 저장하고 돌려줌"""
+    diagnosis = Diagnosis(
+        user_id=message.user_id,
+        message_id=message.id,
+        pattern_id="T-0001",
+        directions={},
+        source="chat",
+        recorded_at=recorded_at,
+    )
+    db_session.add(diagnosis)
+    db_session.commit()
+    return diagnosis
+
+
+# 실행 목록에 없는 진단 답변이면 diagnosis에 진단 id와 recorded false가 오는지 확인
+def test_get_messages_diagnosis_unrecorded(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_messages(db_session, tester, ["지표 질문"])
+    answer = add_messages(db_session, tester, ["진단 답변"], role="assistant")[0]
+    diagnosis = add_diagnosis(db_session, answer)
+
+    response = logged_in_client.get(URL)
+
+    assert response.status_code == 200
+    assert [m["diagnosis"] for m in response.json()] == [
+        None,
+        {"id": diagnosis.id, "recorded": False},
+    ]
+
+
+# 실행 목록에 추가된 진단 답변이면 recorded가 true인지 확인
+def test_get_messages_diagnosis_recorded(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_messages(db_session, tester, ["지표 질문"])
+    answer = add_messages(db_session, tester, ["진단 답변"], role="assistant")[0]
+    diagnosis = add_diagnosis(db_session, answer, recorded_at=BASE_TIME)
+
+    response = logged_in_client.get(URL)
+
+    assert response.status_code == 200
+    assert response.json()[1]["diagnosis"] == {"id": diagnosis.id, "recorded": True}
+
+
+# 진단이 없는 일반 답변은 diagnosis가 null인지 확인
+def test_get_messages_plain_answer_no_diagnosis(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_messages(db_session, tester, ["안녕"])
+    add_messages(db_session, tester, ["답변"], role="assistant")
+
+    response = logged_in_client.get(URL)
+
+    assert response.status_code == 200
+    assert [m["diagnosis"] for m in response.json()] == [None, None]
+
+
+# 진단 답변을 보내면 응답에 방금 저장한 진단 id와 recorded false가 오는지 확인
+def test_post_message_returns_diagnosis_info(logged_in_client, db_session, monkeypatch):
+    use_diagnosis_reply(monkeypatch)
+
+    response = logged_in_client.post(URL, json={"content": "지표 질문"})
+
+    assert response.status_code == 201
+    body = response.json()
+    [saved] = all_diagnoses(db_session)
+    assert body["assistantMessage"]["diagnosis"] == {"id": saved.id, "recorded": False}
+    assert body["userMessage"]["diagnosis"] is None
+
+
+# 일반 대화 답변이면 응답의 diagnosis가 null인지 확인
+def test_post_message_plain_answer_no_diagnosis(logged_in_client):
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["userMessage"]["diagnosis"] is None
+    assert body["assistantMessage"]["diagnosis"] is None
