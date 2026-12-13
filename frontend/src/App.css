@@ -363,3 +363,47 @@ body {
 .confirm-ok-button:disabled:hover {
   background: #d32f2f;
 }
+
+/* 검정 확인 버튼 (전송 버튼과 같은 색) */
+.confirm-ok-button.confirm-ok-button-primary {
+  background: #000000;
+}
+
+/* 검정 확인 버튼에 마우스를 올리면 살짝 밝게 */
+.confirm-ok-button.confirm-ok-button-primary:hover {
+  background: #333333;
+}
+
+/* 비활성 검정 확인 버튼은 hover 색 변화 없음 */
+.confirm-ok-button.confirm-ok-button-primary:disabled:hover {
+  background: #000000;
+}
+
+/* 진단 답변 말풍선 아래 줄 (왼쪽 정렬) */
+.record-area {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #666666;
+}
+
+/* 실행 목록에 추가 버튼: 작고 옅은 테두리 */
+.record-button {
+  padding: 3px 10px;
+  border: 1px solid #dddddd;
+  border-radius: 999px;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* 실행 목록에 추가 버튼에 마우스를 올리면 배경 표시 */
+.record-button:hover {
+  background: #f5f5f5;
+}
+
+/* 이미 실행 목록에 있다는 표시 글자 */
+.record-done {
+  padding-left: 4px;
+}
