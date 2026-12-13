@@ -5,13 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
 from aid.db.models import Diagnosis, Feedback, User, now_utc
+from aid.engine.pattern_engine import get_patterns
 
-# 진단을 실행 목록에 추가하고 빼는 API와, 효과를 선택하고 되돌리는 API를 모아 둔 파일
+# 진단을 실행 목록에 추가하고 빼는 API와, 효과를 선택하고 되돌리는 API,
+# 실행 목록을 조회하는 API를 모아 둔 파일
 # (recorded_at이 비어 있으면 실행 목록에 없는 진단이다)
 
 router = APIRouter(prefix="/api/diagnoses")
@@ -31,6 +33,21 @@ class FeedbackOut(BaseModel):
     result: str
     username: str
     createdAt: datetime
+
+
+class DiagnosisOut(BaseModel):
+    """화면에 돌려주는 실행 목록의 진단 1건"""
+
+    id: int
+    username: str
+    userActive: bool
+    isMine: bool
+    patternId: str
+    diagnosisType: str | None
+    createdAt: datetime
+    recordedAt: datetime
+    feedback: FeedbackOut | None
+    messageId: int | None
 
 
 def as_utc(value: datetime) -> datetime:
@@ -72,6 +89,59 @@ def has_pending_same_pattern(db: Session, diagnosis: Diagnosis) -> bool:
         .limit(1)
     )
     return pending_id is not None
+
+
+@router.get("")
+def list_diagnoses(
+    feedback: Literal["pending", "done"] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[DiagnosisOut]:
+    """실행 목록을 최신 진단부터 돌려줌 (직원은 자기 것만, 마스터는 전체)
+    feedback이 pending이면 효과 확인 전, done이면 효과 확인이 끝난 것만 돌려줌"""
+    presser = aliased(User)  # 효과를 누른 사람
+    statement = (
+        select(Diagnosis, User, Feedback, presser)
+        .join(User, User.id == Diagnosis.user_id)
+        .outerjoin(Feedback, Feedback.diagnosis_id == Diagnosis.id)
+        .outerjoin(presser, presser.id == Feedback.user_id)
+        .where(Diagnosis.recorded_at.is_not(None))
+        .order_by(Diagnosis.created_at.desc(), Diagnosis.id.desc())
+    )
+    if current_user.role != "master":
+        statement = statement.where(Diagnosis.user_id == current_user.id)
+    if feedback == "pending":
+        statement = statement.where(Feedback.id.is_(None))
+    elif feedback == "done":
+        statement = statement.where(Feedback.id.is_not(None))
+
+    diagnosis_types = {pattern["pattern_id"]: pattern["diagnosis"] for pattern in get_patterns()}
+
+    result = []
+    for diagnosis, owner, selected, selected_by in db.execute(statement):
+        is_mine = diagnosis.user_id == current_user.id
+        feedback_out = None
+        if selected is not None:
+            feedback_out = FeedbackOut(
+                result=selected.result,
+                username=selected_by.username,
+                createdAt=as_utc(selected.created_at),
+            )
+        result.append(
+            DiagnosisOut(
+                id=diagnosis.id,
+                username=owner.username,
+                userActive=owner.is_active,
+                isMine=is_mine,
+                patternId=diagnosis.pattern_id,
+                diagnosisType=diagnosis_types.get(diagnosis.pattern_id),
+                createdAt=as_utc(diagnosis.created_at),
+                recordedAt=as_utc(diagnosis.recorded_at),
+                feedback=feedback_out,
+                messageId=diagnosis.message_id if is_mine else None,
+            )
+        )
+    return result
 
 
 @router.post("/{diagnosis_id}/record", status_code=204)

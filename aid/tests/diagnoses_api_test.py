@@ -1,11 +1,14 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from sqlalchemy import select
 
-from aid.db.models import Diagnosis, Feedback, User, now_utc
+from aid.db.models import Diagnosis, Feedback, Message, User, now_utc
 
-# 진단을 실행 목록에 추가하고 빼는 API(/api/diagnoses/{id}/record)와
-# 효과를 선택하고 되돌리는 API(/api/diagnoses/{id}/feedback)를 확인하는 테스트
+# 진단을 실행 목록에 추가하고 빼는 API(/api/diagnoses/{id}/record),
+# 효과를 선택하고 되돌리는 API(/api/diagnoses/{id}/feedback),
+# 실행 목록을 조회하는 API(/api/diagnoses)를 확인하는 테스트
 
 PATTERN_ID = "T-0001"
 
@@ -387,3 +390,184 @@ def test_master_feedback_again_after_undo(master_client, db_session, other):
     master = get_user(db_session, "boss")
     saved = [(feedback.result, feedback.user_id) for feedback in all_feedbacks(db_session)]
     assert saved == [("not_effective", master.id)]
+
+
+LIST_URL = "/api/diagnoses"
+FAKE_PATTERNS = [{"pattern_id": PATTERN_ID, "diagnosis": "테스트 진단 유형"}]
+
+
+@pytest.fixture
+def fake_patterns(monkeypatch):
+    """실제 패턴 파일 대신 가짜 패턴표를 쓰게 함"""
+    monkeypatch.setattr("aid.diagnoses.router.get_patterns", lambda: FAKE_PATTERNS)
+
+
+def add_message(db_session, diagnosis):
+    """진단 주인의 답변 메시지를 저장해 진단에 연결하고 돌려줌"""
+    message = Message(user_id=diagnosis.user_id, role="assistant", content="진단 답변")
+    db_session.add(message)
+    db_session.commit()
+    diagnosis.message_id = message.id
+    db_session.commit()
+    return message
+
+
+def listed_ids(response):
+    """목록 응답에서 진단 id만 순서대로 뽑음"""
+    assert response.status_code == 200
+    return [row["id"] for row in response.json()]
+
+
+# 로그인 없이 조회하면 401인지 확인
+def test_list_requires_login(api_client, fake_patterns):
+    response = api_client.get(LIST_URL)
+
+    assert response.status_code == 401
+
+
+# 본인 기록됨·본인 미기록·남의 기록됨을 넣고 직원에게 본인 기록됨만 보이는지 확인
+def test_list_staff_sees_only_own_recorded(
+    logged_in_client, db_session, tester, other, fake_patterns
+):
+    mine = add_diagnosis(db_session, tester, recorded=True)
+    add_diagnosis(db_session, tester)
+    add_diagnosis(db_session, other, recorded=True)
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert listed_ids(response) == [mine.id]
+
+
+# 여러 사용자의 기록됨·미기록을 넣고 마스터에게 기록된 것만 모두 보이는지 확인
+def test_list_master_sees_all_recorded(
+    master_client, db_session, create_user, other, fake_patterns
+):
+    another = create_user("another", "test1234")
+    first = add_diagnosis(db_session, other, recorded=True)
+    second = add_diagnosis(db_session, another, recorded=True)
+    add_diagnosis(db_session, other)
+    add_diagnosis(db_session, get_user(db_session, "boss"))
+
+    response = master_client.get(LIST_URL)
+
+    assert sorted(listed_ids(response)) == sorted([first.id, second.id])
+
+
+# 피드백 없는 것과 있는 것을 넣고 pending이면 없는 것만 보이는지 확인
+def test_list_filter_pending(logged_in_client, db_session, tester, fake_patterns):
+    pending = add_diagnosis(db_session, tester, recorded=True)
+    add_feedback(db_session, add_diagnosis(db_session, tester, recorded=True))
+
+    response = logged_in_client.get(LIST_URL, params={"feedback": "pending"})
+
+    assert listed_ids(response) == [pending.id]
+
+
+# 피드백 없는 것과 있는 것을 넣고 done이면 있는 것만 보이는지 확인
+def test_list_filter_done(logged_in_client, db_session, tester, fake_patterns):
+    add_diagnosis(db_session, tester, recorded=True)
+    done = add_diagnosis(db_session, tester, recorded=True)
+    add_feedback(db_session, done)
+
+    response = logged_in_client.get(LIST_URL, params={"feedback": "done"})
+
+    assert listed_ids(response) == [done.id]
+
+
+# 허용되지 않은 필터 값을 넣으면 422인지 확인
+def test_list_invalid_filter_returns_422(logged_in_client, fake_patterns):
+    response = logged_in_client.get(LIST_URL, params={"feedback": "all"})
+
+    assert response.status_code == 422
+
+
+# 메시지가 연결된 본인 진단을 넣고 행의 기본 필드가 맞는지 확인
+def test_list_row_fields(logged_in_client, db_session, tester, fake_patterns):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+    message = add_message(db_session, diagnosis)
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row.pop("createdAt").endswith("Z")
+    assert row.pop("recordedAt").endswith("Z")
+    assert row == {
+        "id": diagnosis.id,
+        "username": "tester",
+        "userActive": True,
+        "isMine": True,
+        "patternId": PATTERN_ID,
+        "diagnosisType": "테스트 진단 유형",
+        "feedback": None,
+        "messageId": message.id,
+    }
+
+
+# 마스터가 누른 피드백을 넣고 결과·누른 사람·시간이 나오는지 확인
+def test_list_feedback_shows_presser(master_client, db_session, other, fake_patterns):
+    diagnosis = add_diagnosis(db_session, other, recorded=True)
+    master = get_user(db_session, "boss")
+    db_session.add(Feedback(diagnosis_id=diagnosis.id, result="not_effective", user_id=master.id))
+    db_session.commit()
+
+    response = master_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["username"] == "other"
+    assert row["feedback"]["result"] == "not_effective"
+    assert row["feedback"]["username"] == "boss"
+    assert row["feedback"]["createdAt"].endswith("Z")
+
+
+# 메시지가 연결된 직원 진단을 마스터가 조회하면 isMine false, messageId null인지 확인
+def test_list_hides_message_id_of_others(master_client, db_session, other, fake_patterns):
+    add_message(db_session, add_diagnosis(db_session, other, recorded=True))
+
+    response = master_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["isMine"] is False
+    assert row["messageId"] is None
+
+
+# 비활성 직원의 진단을 넣고 마스터에게 userActive false로 보이는지 확인
+def test_list_inactive_user_flag(master_client, db_session, create_user, fake_patterns):
+    inactive = create_user("gone", "test1234", is_active=False)
+    add_diagnosis(db_session, inactive, recorded=True)
+
+    response = master_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["userActive"] is False
+
+
+# 패턴표에 없는 pattern_id를 넣으면 diagnosisType이 null인지 확인
+def test_list_unknown_pattern_type_is_null(logged_in_client, db_session, tester, fake_patterns):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True)
+    diagnosis.pattern_id = "T-9999"
+    db_session.commit()
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["diagnosisType"] is None
+
+
+# created_at이 다른 진단 3개를 섞어 넣고 최신 것부터 나오는지 확인
+def test_list_sorted_newest_first(logged_in_client, db_session, tester, fake_patterns):
+    diagnoses = []
+    for day in (2, 3, 1):
+        diagnosis = add_diagnosis(db_session, tester, recorded=True)
+        diagnosis.created_at = datetime(2026, 1, day, tzinfo=timezone.utc)
+        db_session.commit()
+        diagnoses.append(diagnosis)
+    second, newest, oldest = diagnoses
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert listed_ids(response) == [newest.id, second.id, oldest.id]
