@@ -70,6 +70,111 @@ body {
   font-weight: 700;
 }
 
+/* 좁은 화면: 헤더가 한 줄에 들어가게 링크 간격과 글자 크기를 줄임 */
+@media (max-width: 480px) {
+  .header-actions,
+  .nav-links {
+    gap: 2px;
+  }
+
+  .nav-link {
+    padding: 6px 5px;
+    font-size: 13px;
+  }
+}
+
+/* 인사이트 통계 화면: 실행 목록과 같은 너비, 표가 길면 이 안에서 스크롤 */
+.insights-view {
+  width: 100%;
+  max-width: 720px;
+  min-width: 0;
+  overflow-y: auto;
+  padding-bottom: 24px;
+}
+
+/* 통계 표: 칸 폭을 고정하고, 고정된 열 머리의 선이 사라지지 않게 테두리를 분리 */
+.insights-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+
+/* 표의 칸: 아래 선과 여백, 긴 글자는 칸 안에서 줄바꿈 */
+.insights-table th,
+.insights-table td {
+  padding: 8px 4px;
+  border-bottom: 1px solid #dddddd;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+/* 열 이름: 스크롤해도 위에 붙어 있고, 아래 행이 비치지 않게 흰 배경 */
+.insights-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #ffffff;
+  vertical-align: bottom;
+  color: #444444;
+  font-size: 12px;
+  word-break: keep-all;
+}
+
+/* 숫자 칸: 폭을 고정하고 오른쪽 정렬, 숫자 폭을 같게 */
+.insights-table .insights-number {
+  width: 80px;
+  padding-left: 2px;
+  padding-right: 2px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 숫자 열 이름: 넓은 화면에서는 한 줄로 표시 */
+.insights-table th.insights-number {
+  white-space: nowrap;
+}
+
+/* 정렬 버튼: 열 이름처럼 보이게 테두리·배경 없이 칸 전체 폭에 오른쪽 정렬 */
+.insights-sort-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+/* 열 이름 뒷글자와 화살표는 떨어지지 않게 한 덩어리로 */
+.insights-sort-tail {
+  white-space: nowrap;
+}
+
+/* 정렬 화살표: 글꼴이 달라도 같은 폭을 차지 */
+.insights-sort-arrow {
+  display: inline-block;
+  width: 12px;
+  margin-left: 2px;
+  font-size: 10px;
+  text-align: center;
+}
+
+/* 정렬 중이 아닌 열의 화살표는 자리만 남기고 숨김 */
+.insights-table th:not([aria-sort]) .insights-sort-arrow {
+  visibility: hidden;
+}
+
+/* 패턴 ID 아래의 진단 유형 작은 글씨 */
+.insights-type {
+  color: #444444;
+  font-size: 12px;
+}
+
 /* 실행 목록 화면: 대화 영역과 같은 너비, 목록이 길면 이 안에서 스크롤 */
 .records-view {
   width: 100%;
@@ -249,7 +354,7 @@ body {
   font-size: 12px;
 }
 
-/* 목록에서 빼기·되돌리기: 테두리 없는 회색 글자 버튼 */
+/* 목록에서 삭제·되돌리기: 테두리 없는 회색 글자 버튼 */
 .record-text-button {
   padding: 3px 0;
   border: none;
@@ -310,6 +415,16 @@ body {
 
   .pagination-separator {
     padding: 0;
+  }
+
+  /* 인사이트 표의 숫자 열: 좁은 화면에서는 폭을 줄임 */
+  .insights-table .insights-number {
+    width: 56px;
+  }
+
+  /* 숫자 열 이름: 좁은 화면에서는 줄바꿈 허용 ("효과 / 확인") */
+  .insights-table th.insights-number {
+    white-space: normal;
   }
 }
 

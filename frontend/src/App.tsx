@@ -12,6 +12,7 @@ import HeaderMenu from './components/HeaderMenu'
 import ConfirmModal from './components/ConfirmModal'
 import NavLinks, { ViewLink } from './components/NavLinks'
 import RecordsView from './components/RecordsView'
+import InsightsView from './components/InsightsView'
 import { readViewFromUrl, VIEW_PATHS, type View } from './view'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
@@ -414,6 +415,9 @@ function App() {
             onOpenMessage={handleOpenMessage}
             onRecordRemoved={handleRecordRemoved}
           />
+        )}
+        {authStatus === 'loggedIn' && view === 'insights' && (
+          <InsightsView onSessionExpired={handleSessionExpired} />
         )}
         {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
