@@ -1,10 +1,21 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ChatMessage } from '../types/chat'
 
-// 부모 컴포넌트(App)로부터 전달받는 대화 목록과 다시 시도·실행 목록 추가 동작
+// 대화 목록을 보여주고, 새 메시지로 스크롤하거나 떠날 때의 스크롤 위치를 되돌리는 컴포넌트 파일
 
+// 채팅 화면을 떠날 때 저장하는 값: 스크롤 위치와 그때의 맨 아래 메시지 id
+export type SavedScroll = {
+  top: number
+  lastMessageId: number | undefined
+}
+
+// 부모 컴포넌트(App)로부터 전달받는 대화 목록, 스크롤 정보, 다시 시도·실행 목록 추가 동작
 type MessageListProps = {
   messages: ChatMessage[]
+  // 스크롤되는 목록 요소 (부모가 떠나기 전에 위치를 읽음)
+  listRef: RefObject<HTMLDivElement | null>
+  // 저장해 둔 스크롤 위치 (복원에 쓰고 나면 비움)
+  savedScrollRef: RefObject<SavedScroll | null>
   // 다시 시도 버튼을 누르면 실패 안내 메시지의 id를 부모 컴포넌트에 전달
   onRetry: (errorId: number) => void
   // 실행 목록에 추가 버튼을 누르면 진단 id를 부모 컴포넌트에 전달
@@ -14,22 +25,36 @@ type MessageListProps = {
 // 전달받은 메시지를 순서대로 화면에 표시
 // 메시지를 직접 추가하거나 수정하지 않고 전달받은 내용만 보여주는 역할
 function MessageList(props: MessageListProps) {
-  const messages = props.messages
+  const { messages, listRef, savedScrollRef } = props
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
+
+  // 저장한 위치로 복원했을 때의 맨 아래 메시지 id
+  const restoredIdRef = useRef<number | undefined>(undefined)
 
   // 맨 아래 메시지의 id
   const lastMessageId = messages[messages.length - 1]?.id
 
-  // 맨 아래 메시지가 바뀌면 맨 아래로 스크롤 (예전 답변의 실행 목록 표시만 바뀔 때는 그대로)
-  useEffect(() => {
-    const end = messagesEndRef.current
-    if (end) {
-      end.scrollIntoView({ behavior: 'smooth' })
+  // 화면에 그려지기 전에 스크롤 위치를 정함.
+  // 떠난 뒤 새 메시지가 없으면 저장한 위치로, 그 밖에는 맨 아래로 (실행 목록 표시만 바뀔 때는 그대로)
+  useLayoutEffect(() => {
+    const saved = savedScrollRef.current
+    savedScrollRef.current = null
+
+    if (saved && saved.lastMessageId === lastMessageId && listRef.current) {
+      listRef.current.scrollTop = saved.top
+      restoredIdRef.current = lastMessageId
+      return
     }
-  }, [lastMessageId])
+
+    // 개발 모드에서 effect가 한 번 더 실행돼도 복원한 위치를 유지
+    if (restoredIdRef.current === lastMessageId) return
+
+    restoredIdRef.current = undefined
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [lastMessageId, listRef, savedScrollRef])
 
   return (                                   // ← 컴포넌트의 return (1)
-    <div className="chat-messages">
+    <div className="chat-messages" ref={listRef}>
       {messages.map((message, index) => {
         const showRetry = message.isError && index === messages.length - 1
         const diagnosis = message.role === 'assistant' ? message.diagnosis : null

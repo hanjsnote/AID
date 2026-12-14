@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './App.css'
 import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
-import MessageList from './components/MessageList'
+import MessageList, { type SavedScroll } from './components/MessageList'
 import ChatInput from './components/ChatInput'
 import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
@@ -82,6 +82,27 @@ function App() {
   // 지금 보고 있는 화면 (처음에는 주소를 읽어 정함)
   const [view, setView] = useState<View>(readViewFromUrl)
 
+  // 스크롤되는 대화 목록 요소 (채팅 화면이 아니면 null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
+  // 채팅 화면을 떠날 때 저장한 스크롤 위치
+  const savedScrollRef = useRef<SavedScroll | null>(null)
+
+  // 맨 아래 메시지의 id (한 번만 등록되는 popstate 처리에서도 읽을 수 있게 ref에 둠)
+  const lastMessageIdRef = useRef<number | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    lastMessageIdRef.current = messages[messages.length - 1]?.id
+  }, [messages])
+
+  // 대화 목록이 화면에 있으면 지금 스크롤 위치를 저장 (채팅이 아닌 화면에서는 저장값을 그대로 둠)
+  const saveChatScroll = () => {
+    const list = listRef.current
+    if (!list) return
+
+    savedScrollRef.current = { top: list.scrollTop, lastMessageId: lastMessageIdRef.current }
+  }
+
   // 열려 있는 확인 모달을 모두 닫고 안내 문구를 지움 (요청 중이어도 닫음)
   const closeModals = () => {
     setIsClearModalOpen(false)
@@ -90,9 +111,10 @@ function App() {
     setRecordError('')
   }
 
-  // 뒤로/앞으로 가기를 하면 모달을 닫고 주소에 맞는 화면으로 바꿈
+  // 뒤로/앞으로 가기를 하면 스크롤 위치를 저장하고 모달을 닫은 뒤 주소에 맞는 화면으로 바꿈
   useEffect(() => {
     const handlePopState = () => {
+      saveChatScroll()
       closeModals()
       setView(readViewFromUrl())
     }
@@ -108,6 +130,7 @@ function App() {
   const handleNavigate = (next: View) => {
     if (next === view) return
 
+    saveChatScroll()
     window.history.pushState(null, '', VIEW_PATHS[next])
     closeModals()
     setView(next)
@@ -173,6 +196,8 @@ function App() {
       }
 
       setCurrentUser(user)
+      // 다시 로그인하면 맨 아래부터 보이도록 저장한 스크롤 위치를 비움
+      savedScrollRef.current = null
       setAuthStatus('loggedIn')
     } catch (error) {
       setLoginError(toLoginMessage(error))
@@ -184,6 +209,7 @@ function App() {
   // 로그아웃: 서버에 알린 뒤(실패해도) 사용자·대화·안내 문구를 비우고 로그인 화면으로 전환
   const handleLogout = async () => {
     await logout()
+    savedScrollRef.current = null
     setCurrentUser(null)
     setMessages([])
     setLoadFailed(false)
@@ -358,6 +384,8 @@ function App() {
             {hasMessages && (
               <MessageList
                 messages={messages}
+                listRef={listRef}
+                savedScrollRef={savedScrollRef}
                 onRetry={handleRetry}
                 onRecordClick={handleOpenRecordModal}
               />
