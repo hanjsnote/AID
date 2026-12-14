@@ -13,6 +13,8 @@ import ConfirmModal from './components/ConfirmModal'
 import NavLinks, { ViewLink } from './components/NavLinks'
 import RecordsView from './components/RecordsView'
 import InsightsView from './components/InsightsView'
+import AccountsView from './components/AccountsView'
+import ChangePasswordModal from './components/ChangePasswordModal'
 import { readViewFromUrl, VIEW_PATHS, type View } from './view'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
@@ -80,6 +82,9 @@ function App() {
   // 추가에 실패했을 때 모달에 보여줄 안내 문구
   const [recordError, setRecordError] = useState('')
 
+  // 비밀번호 변경 모달이 열려 있는지 저장
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false)
+
   // 지금 보고 있는 화면 (처음에는 주소를 읽어 정함)
   const [view, setView] = useState<View>(readViewFromUrl)
 
@@ -114,6 +119,7 @@ function App() {
 
   // 열려 있는 확인 모달을 모두 닫고 안내 문구를 지움 (요청 중이어도 닫음)
   const closeModals = () => {
+    setIsPasswordModalOpen(false)
     setIsClearModalOpen(false)
     setClearError('')
     setRecordTargetId(null)
@@ -134,6 +140,18 @@ function App() {
       window.removeEventListener('popstate', handlePopState)
     }
   }, [])
+
+  // 로그인한 사용자가 마스터인지 확인
+  const isMaster = currentUser?.role === 'master'
+
+  // 직원이 계정 관리 화면에 있으면 주소를 "/"로 바꾸고 채팅으로 보냄
+  // (첫 진입, 뒤로/앞으로 가기, 다른 계정으로 재로그인에 모두 적용. 화면 전환은 위의 popstate 처리가 함)
+  useLayoutEffect(() => {
+    if (authStatus !== 'loggedIn' || view !== 'accounts' || isMaster) return
+
+    window.history.replaceState(null, '', VIEW_PATHS.chat)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [authStatus, view, isMaster])
 
   // 링크를 누르면 주소를 바꾸고 화면을 옮김. 이미 그 화면이면 아무것도 하지 않음
   const handleNavigate = (next: View) => {
@@ -213,6 +231,8 @@ function App() {
       setCurrentUser(user)
       // 다시 로그인하면 맨 아래부터 보이도록 저장한 스크롤 위치를 비움
       savedScrollRef.current = null
+      // 세션 만료 전에 열어 둔 비밀번호 모달이 다시 뜨지 않게 닫음
+      setIsPasswordModalOpen(false)
       setAuthStatus('loggedIn')
     } catch (error) {
       setLoginError(toLoginMessage(error))
@@ -403,6 +423,9 @@ function App() {
               isLogoutDisabled={isLoading}
               onClearMessages={handleOpenClearModal}
               isClearDisabled={isLoading || !hasMessages}
+              isMaster={isMaster}
+              onOpenAccounts={() => handleNavigate('accounts')}
+              onChangePassword={() => setIsPasswordModalOpen(true)}
             />
           </div>
         )}
@@ -418,6 +441,9 @@ function App() {
         )}
         {authStatus === 'loggedIn' && view === 'insights' && (
           <InsightsView onSessionExpired={handleSessionExpired} />
+        )}
+        {authStatus === 'loggedIn' && view === 'accounts' && isMaster && (
+          <AccountsView onSessionExpired={handleSessionExpired} />
         )}
         {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
@@ -464,6 +490,13 @@ function App() {
         isConfirming={isRecording}
         errorMessage={recordError}
       />
+      {authStatus === 'loggedIn' && (
+        <ChangePasswordModal
+          isOpen={isPasswordModalOpen}
+          onClose={() => setIsPasswordModalOpen(false)}
+          onSessionExpired={handleSessionExpired}
+        />
+      )}
     </div>
   )
 }

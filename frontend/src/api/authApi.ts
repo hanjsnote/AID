@@ -1,6 +1,6 @@
 import type { CurrentUser } from '../types/auth'
 
-// 서버의 로그인 관련 API(로그인, 로그아웃, 내 정보 확인)를 호출하는 파일
+// 서버의 로그인 관련 API(로그인, 로그아웃, 내 정보 확인, 비밀번호 변경)를 호출하는 파일
 
 // 아이디 또는 비밀번호가 틀렸을 때(로그인 401) 에러
 export class LoginFailedError extends Error {
@@ -83,4 +83,30 @@ export async function fetchMe(): Promise<CurrentUser> {
   }
 
   return (await response.json()) as CurrentUser
+}
+
+// 비밀번호를 바꾸지 못했을 때 보여 줄 문구
+const PASSWORD_FAILED_MESSAGE = '비밀번호를 바꾸지 못했어요.'
+
+// 내 비밀번호를 바꿈. 서버가 이유를 알려 주면 그 문구를 에러로 던짐
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch('/api/auth/password', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    })
+  } catch {
+    throw new Error(PASSWORD_FAILED_MESSAGE)
+  }
+
+  if (response.status === 204) return
+
+  if (response.status === 401) {
+    throw new SessionExpiredError()
+  }
+
+  const data = await readJson(response)
+  throw new Error(typeof data?.detail === 'string' ? data.detail : PASSWORD_FAILED_MESSAGE)
 }
