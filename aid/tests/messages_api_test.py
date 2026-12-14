@@ -5,6 +5,8 @@ from openai import OpenAIError
 from sqlalchemy import select
 
 from aid.db.models import Diagnosis, Message, User
+from aid.engine.chat_flow import NO_MATCH_MESSAGE
+from aid.messages.router import build_history
 from aid.reply import DiagnosisResult, ReplyResult
 
 # 대화 저장·불러오기·삭제 API(/api/messages)를 확인하는 테스트
@@ -18,7 +20,7 @@ def received_histories(monkeypatch):
     """make_reply를 가짜로 바꿔 실제 호출을 막고, 받은 대화 기록을 모아 둠"""
     received = []
 
-    def fake_make_reply(history):
+    def fake_make_reply(history, extraction_history):
         received.append(list(history))
         return ReplyResult(text="답변", diagnosis=None)
 
@@ -167,7 +169,7 @@ def test_post_message_truncates_long_answer_in_history(
 
 # 답변 생성이 실패하면 502이고 질문도 저장되지 않는지 확인
 def test_post_message_not_saved_when_reply_fails(logged_in_client, db_session, monkeypatch):
-    def fake_make_reply(history):
+    def fake_make_reply(history, extraction_history):
         raise OpenAIError("fail")
 
     monkeypatch.setattr("aid.messages.router.make_reply", fake_make_reply)
@@ -235,7 +237,7 @@ def use_diagnosis_reply(monkeypatch):
     diagnosis = DiagnosisResult(pattern_id="T-0001", directions={"클릭수": "↑ 상승"})
     monkeypatch.setattr(
         "aid.messages.router.make_reply",
-        lambda history: ReplyResult(text="진단 답변", diagnosis=diagnosis),
+        lambda history, extraction_history: ReplyResult(text="진단 답변", diagnosis=diagnosis),
     )
 
 
@@ -268,7 +270,7 @@ def test_post_message_saves_no_diagnosis_for_plain_reply(logged_in_client, db_se
 
 # GPT 호출이 실패하면 502이고 메시지와 진단이 모두 저장되지 않는지 확인
 def test_post_message_saves_nothing_on_openai_error(logged_in_client, db_session, monkeypatch):
-    def fake_make_reply(history):
+    def fake_make_reply(history, extraction_history):
         raise OpenAIError("fail")
 
     monkeypatch.setattr("aid.messages.router.make_reply", fake_make_reply)
@@ -371,3 +373,112 @@ def test_post_message_plain_answer_no_diagnosis(logged_in_client):
     body = response.json()
     assert body["userMessage"]["diagnosis"] is None
     assert body["assistantMessage"]["diagnosis"] is None
+
+
+def add_turns(db_session, user, turns):
+    """(역할, 내용) 순서대로 메시지를 저장함. 역할이 diagnosis면 진단이 연결된 답변으로 저장"""
+    for role, content in turns:
+        if role == "diagnosis":
+            [answer] = add_messages(db_session, user, [content], role="assistant")
+            add_diagnosis(db_session, answer)
+        else:
+            add_messages(db_session, user, [content], role=role)
+
+
+def contents_of(history):
+    """기록에서 내용만 순서대로 뽑음"""
+    return [message["content"] for message in history]
+
+
+# 진단 결과 답변이 없으면 추출용 기록이 대화용 기록과 같은지 확인
+def test_build_history_no_diagnosis_same(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("assistant", "되묻기1"),
+        ("user", "질문2"),
+        ("assistant", "되묻기2"),
+    ])
+
+    history, extraction_history = build_history(db_session, user.id, "새 질문")
+
+    assert extraction_history == history
+
+
+# 매칭된 진단 답변 뒤부터만 추출용 기록에 들어가는지 확인
+def test_build_history_cuts_after_matched(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("diagnosis", "진단 답변"),
+        ("user", "질문2"),
+        ("assistant", "되묻기"),
+    ])
+
+    _, extraction_history = build_history(db_session, user.id, "새 질문")
+
+    assert contents_of(extraction_history) == ["질문2", "되묻기", "새 질문"]
+
+
+# "패턴표에 없는 조합" 답변 뒤부터만 들어가는지 확인
+def test_build_history_cuts_after_no_match(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("assistant", NO_MATCH_MESSAGE + "\n\n이해한 지표:\n- 클릭수: ↑ 상승"),
+    ])
+
+    _, extraction_history = build_history(db_session, user.id, "새 질문")
+
+    assert contents_of(extraction_history) == ["새 질문"]
+
+
+# 되묻기·보류 답변은 끝 지점이 아니라 합치기가 유지되는지 확인
+def test_build_history_keeps_ask_and_hold(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("assistant", "진단에 필요한 지표가 빠졌어요: CPM."),
+        ("user", "질문2"),
+        ("assistant", "변동이 없는 지표가 있어 진단을 보류했어요: CPM."),
+    ])
+
+    _, extraction_history = build_history(db_session, user.id, "새 질문")
+
+    assert contents_of(extraction_history) == [
+        "질문1",
+        "진단에 필요한 지표가 빠졌어요: CPM.",
+        "질문2",
+        "변동이 없는 지표가 있어 진단을 보류했어요: CPM.",
+        "새 질문",
+    ]
+
+
+# 진단이 여러 개면 마지막 진단 뒤부터인지 확인
+def test_build_history_cuts_after_last_diagnosis(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("diagnosis", "진단 답변1"),
+        ("user", "질문2"),
+        ("diagnosis", "진단 답변2"),
+        ("user", "질문3"),
+    ])
+
+    _, extraction_history = build_history(db_session, user.id, "새 질문")
+
+    assert contents_of(extraction_history) == ["질문3", "새 질문"]
+
+
+# 진단 뒤에도 대화용 기록은 최근 19개 + 새 질문 그대로인지 확인
+def test_build_history_chat_keeps_full(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_turns(db_session, user, [
+        ("user", "질문1"),
+        ("diagnosis", "진단 답변"),
+        ("user", "질문2"),
+    ])
+
+    history, _ = build_history(db_session, user.id, "새 질문")
+
+    assert contents_of(history) == ["질문1", "진단 답변", "질문2", "새 질문"]

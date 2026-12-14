@@ -28,9 +28,12 @@ class ReplyResult:
     diagnosis: DiagnosisResult | None
 
 
-def make_reply(history: list[dict[str, str]]) -> ReplyResult:
-    """대화에서 지표를 뽑고, 행동에 맞는 답변을 만든다. 패턴을 찾으면 진단 정보도 담는다"""
-    extracted = extract_directions(OpenAI(), history)
+def make_reply(
+    history: list[dict[str, str]], extraction_history: list[dict[str, str]]
+) -> ReplyResult:
+    """대화에서 지표를 뽑고, 행동에 맞는 답변을 만든다. 패턴을 찾으면 진단 정보도 담는다
+    지표는 extraction_history에서 뽑고, 일반 대화 답변은 history 전체를 보고 만든다"""
+    extracted = extract_directions(OpenAI(), extraction_history)
     plan = plan_reply(extracted)
 
     if plan["action"] == "chat":

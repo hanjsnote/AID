@@ -39,7 +39,7 @@ def test_make_reply_passes_messages(monkeypatch):
         {"role": "assistant", "content": "반가워요"},
         {"role": "user", "content": "내 이름이 뭐야?"},
     ]
-    reply = make_reply(history).text
+    reply = make_reply(history, history).text
 
     assert reply == "가짜 답변"
     assert received == history
@@ -53,7 +53,7 @@ def test_make_reply_asks_missing_metrics(monkeypatch):
     monkeypatch.setattr("aid.reply.OpenAI", lambda: None)
     monkeypatch.setattr("aid.reply.extract_directions", fake_extract_directions)
 
-    reply = make_reply(HISTORY).text
+    reply = make_reply(HISTORY, HISTORY).text
 
     assert "빠졌어요" in reply
     assert "노출수" in reply
@@ -78,7 +78,7 @@ def test_make_reply_returns_diagnosis(monkeypatch):
     )
     monkeypatch.setattr("aid.reply.get_patterns", lambda: [pattern])
 
-    reply = make_reply(HISTORY).text
+    reply = make_reply(HISTORY, HISTORY).text
 
     assert "T-0001" in reply
     assert "테스트 진단" in reply
@@ -94,7 +94,7 @@ def test_make_reply_follow_up_skips_diagnosis(monkeypatch):
     )
     monkeypatch.setattr("aid.reply.generate_reply", lambda messages: "가짜 답변")
 
-    reply = make_reply(HISTORY).text
+    reply = make_reply(HISTORY, HISTORY).text
 
     assert reply == "가짜 답변"
 
@@ -128,7 +128,7 @@ def test_make_reply_returns_diagnosis_when_matched(monkeypatch):
     }
     received = use_all_required_metrics(monkeypatch, {"status": "matched", "pattern": pattern})
 
-    result = make_reply(HISTORY)
+    result = make_reply(HISTORY, HISTORY)
 
     assert result.diagnosis.pattern_id == "T-0001"
     assert result.diagnosis.directions == received[0]
@@ -145,7 +145,7 @@ def test_make_reply_returns_no_diagnosis_when_asking(monkeypatch):
     )
     monkeypatch.setattr("aid.reply.diagnose", lambda *args: diagnose_calls.append(args))
 
-    result = make_reply(HISTORY)
+    result = make_reply(HISTORY, HISTORY)
 
     assert "빠졌어요" in result.text
     assert result.diagnosis is None
@@ -156,7 +156,7 @@ def test_make_reply_returns_no_diagnosis_when_asking(monkeypatch):
 def test_make_reply_returns_no_diagnosis_when_no_match(monkeypatch):
     use_all_required_metrics(monkeypatch, {"status": "no_match", "input": {}})
 
-    result = make_reply(HISTORY)
+    result = make_reply(HISTORY, HISTORY)
 
     assert result.diagnosis is None
 
@@ -166,6 +166,33 @@ def test_make_reply_returns_no_diagnosis_for_chat(monkeypatch):
     monkeypatch.setattr("aid.reply.plan_reply", lambda extracted: {"action": "chat"})
     monkeypatch.setattr("aid.reply.generate_reply", lambda messages: "가짜 답변")
 
-    result = make_reply(HISTORY)
+    result = make_reply(HISTORY, HISTORY)
 
     assert result.diagnosis is None
+
+
+# 추출용 기록과 대화용 기록을 다르게 넣었을 때 추출과 일반 대화에 각각 맞는 기록이 넘어가는지 확인
+def test_make_reply_uses_extraction_history(monkeypatch):
+    received = {}
+
+    def fake_extract_directions(client, messages):
+        received["extract"] = messages
+        return {"directions": {}, "unresolved": [], "conflicts": [], "is_metric_update": False}
+
+    def fake_generate_reply(messages):
+        received["chat"] = messages
+        return "가짜 답변"
+
+    monkeypatch.setattr("aid.reply.extract_directions", fake_extract_directions)
+    monkeypatch.setattr("aid.reply.generate_reply", fake_generate_reply)
+
+    history = [
+        {"role": "user", "content": "이전 질문"},
+        {"role": "assistant", "content": "이전 답변"},
+        {"role": "user", "content": "새 질문"},
+    ]
+    extraction_history = history[-1:]
+
+    make_reply(history, extraction_history)
+
+    assert received == {"extract": extraction_history, "chat": history}

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
 from aid.db.models import Diagnosis, Message, User
+from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
 
 # 로그인한 사용자의 대화를 불러오고, 저장하고, 지우는 API를 모아 둔 파일
@@ -76,8 +77,11 @@ def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> Mess
     )
 
 
-def build_history(db: Session, user_id: int, question: str) -> list[dict[str, str]]:
-    """내 최근 대화를 오래된 순으로 놓고 새 질문을 붙여, LLM에 넘길 기록을 만듦"""
+def build_history(
+    db: Session, user_id: int, question: str
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """내 최근 대화를 오래된 순으로 놓고 새 질문을 붙여, LLM에 넘길 기록 2개를 만듦
+    첫째는 일반 대화용(최근 대화 전부), 둘째는 지표 추출용(마지막 진단 결과 답변 뒤부터)"""
     recent = db.scalars(
         select(Message)
         .where(Message.user_id == user_id)
@@ -85,15 +89,27 @@ def build_history(db: Session, user_id: int, question: str) -> list[dict[str, st
         .limit(MAX_HISTORY - 1)
     ).all()
 
+    assistant_ids = [message.id for message in recent if message.role == "assistant"]
+    diagnosed_ids = set(
+        db.scalars(select(Diagnosis.message_id).where(Diagnosis.message_id.in_(assistant_ids)))
+    )
+
     history = []
+    extraction_start = 0
     for message in reversed(recent):
         content = message.content
         if message.role == "assistant":
             content = content[:MAX_CONTENT_LENGTH]
         history.append({"role": message.role, "content": content})
 
+        # 진단 결과 답변이면 그 진단은 끝났으므로, 추출용 기록은 그다음부터 시작
+        if message.role == "assistant" and (
+            message.id in diagnosed_ids or content.startswith(NO_MATCH_MESSAGE)
+        ):
+            extraction_start = len(history)
+
     history.append({"role": "user", "content": question})
-    return history
+    return history, history[extraction_start:]
 
 
 @router.get("")
@@ -118,10 +134,10 @@ def post_message(
     db: Session = Depends(get_db),
 ) -> PostMessageResponse:
     """새 질문의 답변을 만들고, 성공하면 질문과 답변(진단이 있으면 진단도)을 함께 저장해 돌려줌"""
-    history = build_history(db, current_user.id, body.content)
+    history, extraction_history = build_history(db, current_user.id, body.content)
 
     try:
-        reply = make_reply(history)
+        reply = make_reply(history, extraction_history)
     except OpenAIError as error:
         logger.error("OpenAI 호출 실패: %s", type(error).__name__)
         raise HTTPException(status_code=502, detail="AI 답변 생성 실패")
