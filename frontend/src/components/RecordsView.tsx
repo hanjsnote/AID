@@ -84,10 +84,12 @@ type RecordsViewProps = {
   isMaster: boolean
   // 로그인이 만료됐을 때 부름 (렌더마다 바뀌지 않는 함수여야 함)
   onSessionExpired: () => void
+  // 카드의 대화 보기를 눌렀을 때 그 메시지 id를 넘김
+  onOpenMessage: (messageId: number) => void
 }
 
 // 제목, 탭 두 개, 고른 탭의 진단 목록(한 페이지씩), 확인 모달을 보여 줌
-function RecordsView({ isMaster, onSessionExpired }: RecordsViewProps) {
+function RecordsView({ isMaster, onSessionExpired, onOpenMessage }: RecordsViewProps) {
   const [tab, setTab] = useState<FeedbackFilter>('pending')
 
   // 다시 불러오기를 요청한 횟수 (바뀌면 다시 불러옴)
@@ -250,6 +252,7 @@ function RecordsView({ isMaster, onSessionExpired }: RecordsViewProps) {
                 record={record}
                 isMaster={isMaster}
                 onAction={(action) => handleOpenModal(action, record)}
+                onOpenMessage={onOpenMessage}
               />
             ))}
           </ul>

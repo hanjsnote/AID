@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatMessage } from '../types/chat'
 
-// 대화 목록을 보여주고, 새 메시지로 스크롤하거나 떠날 때의 스크롤 위치를 되돌리는 컴포넌트 파일
+// 대화 목록을 보여주고, 새 메시지나 지정한 메시지로 스크롤하거나 떠날 때의 스크롤 위치를 되돌리는 컴포넌트 파일
 
 // 채팅 화면을 떠날 때 저장하는 값: 스크롤 위치와 그때의 맨 아래 메시지 id
 export type SavedScroll = {
@@ -16,6 +16,8 @@ type MessageListProps = {
   listRef: RefObject<HTMLDivElement | null>
   // 저장해 둔 스크롤 위치 (복원에 쓰고 나면 비움)
   savedScrollRef: RefObject<SavedScroll | null>
+  // 가운데에 보여 줄 메시지 id (쓰고 나면 비움)
+  openTargetRef: RefObject<number | null>
   // 다시 시도 버튼을 누르면 실패 안내 메시지의 id를 부모 컴포넌트에 전달
   onRetry: (errorId: number) => void
   // 실행 목록에 추가 버튼을 누르면 진단 id를 부모 컴포넌트에 전달
@@ -25,20 +27,45 @@ type MessageListProps = {
 // 전달받은 메시지를 순서대로 화면에 표시
 // 메시지를 직접 추가하거나 수정하지 않고 전달받은 내용만 보여주는 역할
 function MessageList(props: MessageListProps) {
-  const { messages, listRef, savedScrollRef } = props
+  const { messages, listRef, savedScrollRef, openTargetRef } = props
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
 
-  // 저장한 위치로 복원했을 때의 맨 아래 메시지 id
+  // 잠깐 강조 표시 중인 메시지 id (없으면 null)
+  const [highlightId, setHighlightId] = useState<number | null>(null)
+
+  // 저장한 위치 복원이나 지정한 메시지 이동을 했을 때의 맨 아래 메시지 id
   const restoredIdRef = useRef<number | undefined>(undefined)
 
   // 맨 아래 메시지의 id
   const lastMessageId = messages[messages.length - 1]?.id
 
   // 화면에 그려지기 전에 스크롤 위치를 정함.
-  // 떠난 뒤 새 메시지가 없으면 저장한 위치로, 그 밖에는 맨 아래로 (실행 목록 표시만 바뀔 때는 그대로)
+  // 지정한 메시지가 있으면 그 메시지로, 떠난 뒤 새 메시지가 없으면 저장한 위치로,
+  // 그 밖에는 맨 아래로 (실행 목록 표시만 바뀔 때는 그대로)
   useLayoutEffect(() => {
     const saved = savedScrollRef.current
     savedScrollRef.current = null
+    const targetId = openTargetRef.current
+    openTargetRef.current = null
+
+    const list = listRef.current
+    if (targetId !== null && list) {
+      const bubble = list.querySelector<HTMLElement>(
+        `[data-message-id="${targetId}"] .chat-message-bubble`,
+      )
+
+      if (bubble) {
+        // 화면보다 긴 답변은 첫 줄이 보이도록 위에 맞춤
+        const block = bubble.offsetHeight < list.clientHeight ? 'center' : 'start'
+        bubble.scrollIntoView({ block })
+        setHighlightId(targetId)
+      } else {
+        list.scrollTop = list.scrollHeight
+      }
+
+      restoredIdRef.current = lastMessageId
+      return
+    }
 
     if (saved && saved.lastMessageId === lastMessageId && listRef.current) {
       listRef.current.scrollTop = saved.top
@@ -51,7 +78,7 @@ function MessageList(props: MessageListProps) {
 
     restoredIdRef.current = undefined
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [lastMessageId, listRef, savedScrollRef])
+  }, [lastMessageId, listRef, savedScrollRef, openTargetRef])
 
   return (                                   // ← 컴포넌트의 return (1)
     <div className="chat-messages" ref={listRef}>
@@ -60,8 +87,19 @@ function MessageList(props: MessageListProps) {
         const diagnosis = message.role === 'assistant' ? message.diagnosis : null
 
         return (                             // ← map 안의 return (2)
-          <div key={message.id} className={`chat-message chat-message-${message.role}`}>
-            <div className="chat-message-bubble">
+          <div
+            key={message.id}
+            className={`chat-message chat-message-${message.role}`}
+            data-message-id={message.isError ? undefined : message.id}
+          >
+            <div
+              className={
+                message.id === highlightId
+                  ? 'chat-message-bubble chat-message-highlight'
+                  : 'chat-message-bubble'
+              }
+              onAnimationEnd={() => setHighlightId(null)}
+            >
               {message.text}
               {showRetry && (
                 <button

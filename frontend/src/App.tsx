@@ -88,6 +88,14 @@ function App() {
   // 채팅 화면을 떠날 때 저장한 스크롤 위치
   const savedScrollRef = useRef<SavedScroll | null>(null)
 
+  // 채팅으로 가서 보여 줄 메시지 id (없으면 null)
+  const openTargetRef = useRef<number | null>(null)
+
+  // 화면이 바뀐 뒤 남은 이동 대상을 비움 (대화 목록이 그려지면 그쪽이 먼저 씀)
+  useLayoutEffect(() => {
+    openTargetRef.current = null
+  }, [view])
+
   // 맨 아래 메시지의 id (한 번만 등록되는 popstate 처리에서도 읽을 수 있게 ref에 둠)
   const lastMessageIdRef = useRef<number | undefined>(undefined)
 
@@ -134,6 +142,12 @@ function App() {
     window.history.pushState(null, '', VIEW_PATHS[next])
     closeModals()
     setView(next)
+  }
+
+  // 보여 줄 메시지를 기억하고 채팅 화면으로 이동
+  const handleOpenMessage = (messageId: number) => {
+    openTargetRef.current = messageId
+    handleNavigate('chat')
   }
 
   // 처음 들어오면 로그인 상태를 확인하고, 로그인돼 있으면 내 대화를 불러옴
@@ -386,6 +400,7 @@ function App() {
           <RecordsView
             isMaster={currentUser?.role === 'master'}
             onSessionExpired={handleSessionExpired}
+            onOpenMessage={handleOpenMessage}
           />
         )}
         {authStatus === 'loggedIn' && view === 'chat' && (
@@ -398,6 +413,7 @@ function App() {
                 messages={messages}
                 listRef={listRef}
                 savedScrollRef={savedScrollRef}
+                openTargetRef={openTargetRef}
                 onRetry={handleRetry}
                 onRecordClick={handleOpenRecordModal}
               />
