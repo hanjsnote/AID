@@ -214,6 +214,53 @@ body {
   font-size: 12px;
 }
 
+/* 페이지 번호 줄: 가운데 정렬, 넘치면 다음 줄로 넘김 */
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  margin-top: 16px;
+}
+
+/* 페이지 번호와 ··· 버튼 */
+.pagination-button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  color: #111111;
+  cursor: pointer;
+}
+
+/* 지금 페이지는 굵게, 누를 수 없음 */
+.pagination-button[aria-current='page'] {
+  color: #111111;
+  font-weight: 700;
+  cursor: default;
+}
+
+/* 번호 사이의 구분점 */
+.pagination-separator {
+  padding: 0 2px;
+  color: #999999;
+}
+
+/* 좁은 화면: 번호 10개와 ··· 2개가 한 줄에 들어가게 줄임 */
+@media (max-width: 480px) {
+  .pagination-button {
+    min-width: 22px;
+    font-size: 13px;
+  }
+
+  .pagination-separator {
+    padding: 0;
+  }
+}
+
 /* 제목을 뺀 나머지 영역: 대화 영역을 가로 가운데에 배치 */
 .app-main {
   flex: 1;

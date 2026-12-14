@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SessionExpiredError } from '../api/authApi'
 import { fetchDiagnoses } from '../api/diagnosesApi'
 import type { DiagnosisRecord, FeedbackFilter } from '../types/diagnosis'
+import Pagination from './Pagination'
 import RecordCard from './RecordCard'
 
-// 실행 목록 화면 파일. 탭을 고르면 그 목록을 불러와 카드로 보여 줌
+// 실행 목록 화면 파일. 탭을 고르면 그 목록을 불러와 카드로 나눠 보여 줌
+
+// 한 페이지에 보여 주는 카드 개수
+const PAGE_SIZE = 20
 
 // 탭에 쓰는 값·이름·빈 목록 문구
 const TABS: { filter: FeedbackFilter; label: string; emptyText: string }[] = [
@@ -28,7 +32,7 @@ type RecordsViewProps = {
   onSessionExpired: () => void
 }
 
-// 제목, 탭 두 개, 고른 탭의 진단 목록을 보여 줌
+// 제목, 탭 두 개, 고른 탭의 진단 목록(한 페이지씩)을 보여 줌
 function RecordsView({ onSessionExpired }: RecordsViewProps) {
   const [tab, setTab] = useState<FeedbackFilter>('pending')
 
@@ -36,6 +40,23 @@ function RecordsView({ onSessionExpired }: RecordsViewProps) {
   const [reloadCount, setReloadCount] = useState(0)
 
   const [list, setList] = useState<ListState>({ status: 'loading' })
+
+  // 지금 보고 있는 페이지 (1부터)
+  const [page, setPage] = useState(1)
+
+  // 목록이 스크롤되는 영역
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  // 목록이 줄어 지금 페이지가 없어졌으면 마지막 페이지로 맞춤
+  if (list.status === 'ok') {
+    const lastPage = Math.max(Math.ceil(list.records.length / PAGE_SIZE), 1)
+    if (page > lastPage) setPage(lastPage)
+  }
+
+  // 페이지가 바뀌면 목록을 맨 위로 올림
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [page])
 
   // 화면에 들어오거나 탭을 바꾸면 불러옴. 그 사이 취소된 예전 요청의 응답은 무시
   useEffect(() => {
@@ -69,17 +90,19 @@ function RecordsView({ onSessionExpired }: RecordsViewProps) {
     if (next === tab) return
 
     setList({ status: 'loading' })
+    setPage(1)
     setTab(next)
   }
 
   // 같은 탭을 다시 불러옴
   const handleReload = () => {
     setList({ status: 'loading' })
+    setPage(1)
     setReloadCount((count) => count + 1)
   }
 
   return (
-    <div className="records-view">
+    <div className="records-view" ref={scrollRef}>
       <h2 className="records-title">실행 목록</h2>
       <div className="records-tabs">
         {TABS.map(({ filter, label }) => (
@@ -111,11 +134,18 @@ function RecordsView({ onSessionExpired }: RecordsViewProps) {
       )}
 
       {list.status === 'ok' && list.records.length > 0 && (
-        <ul className="records-list">
-          {list.records.map((record) => (
-            <RecordCard key={record.id} record={record} />
-          ))}
-        </ul>
+        <>
+          <ul className="records-list">
+            {list.records.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((record) => (
+              <RecordCard key={record.id} record={record} />
+            ))}
+          </ul>
+          <Pagination
+            totalPages={Math.ceil(list.records.length / PAGE_SIZE)}
+            currentPage={page}
+            onPageChange={setPage}
+          />
+        </>
       )}
     </div>
   )

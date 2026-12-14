@@ -8,11 +8,12 @@ const EFFECT_OPTIONS: { result: DiagnosisFeedback['result']; label: string }[] =
   { result: 'not_effective', label: '효과 없음' },
 ]
 
-// 서버의 UTC 시각을 사용자 컴퓨터 시간 기준 YY/MM/DD로 바꿈
-function formatDate(isoText: string): string {
+// 서버의 UTC 시각을 사용자 컴퓨터 시간 기준 YY/MM/DD HH:mm(24시간제)로 바꿈
+function formatDateTime(isoText: string): string {
   const date = new Date(isoText)
   const two = (value: number) => String(value).padStart(2, '0')
-  return `${two(date.getFullYear() % 100)}/${two(date.getMonth() + 1)}/${two(date.getDate())}`
+  const day = `${two(date.getFullYear() % 100)}/${two(date.getMonth() + 1)}/${two(date.getDate())}`
+  return `${day} ${two(date.getHours())}:${two(date.getMinutes())}`
 }
 
 // 카드가 받는 값
@@ -27,7 +28,7 @@ function RecordCard({ record }: RecordCardProps) {
   return (
     <li className="record-card">
       <p className="record-meta">
-        {formatDate(record.createdAt)} · {record.username}
+        {formatDateTime(record.createdAt)} · {record.username}
         {!record.userActive && <span className="record-muted"> (비활성)</span>}
       </p>
       <p className="record-pattern">
@@ -52,7 +53,7 @@ function RecordCard({ record }: RecordCardProps) {
             </button>
           ))}
           <span className="record-feedback-by">
-            {feedback.username} · {formatDate(feedback.createdAt)}
+            {feedback.username} · {formatDateTime(feedback.createdAt)}
           </span>
         </div>
       )}
