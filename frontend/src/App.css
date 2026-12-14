@@ -812,3 +812,131 @@ body {
 .record-done {
   padding-left: 4px;
 }
+
+/* 직원 추가 폼: 입력칸과 버튼을 한 줄에 배치 */
+.account-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* 아이디·비밀번호 입력칸: 남는 너비를 나눠 가짐 (16px이면 모바일에서 자동 확대되지 않음) */
+.account-form .account-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 16px;
+}
+
+/* 비밀번호 입력칸과 보기 버튼 묶음 */
+.account-password {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+}
+
+/* 보기·숨기기 버튼 */
+.account-toggle {
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  color: #111111;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 추가 버튼: 검정 배경에 흰 글자 */
+.account-submit {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #000000;
+  font-family: inherit;
+  font-size: 14px;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+/* 누를 수 없는 추가 버튼은 흐리게 */
+.account-submit:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 폼 아래의 추가 결과 문구: 긴 아이디는 줄바꿈 */
+.account-result {
+  margin: 0 0 8px;
+  color: #444444;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* 추가에 실패한 문구는 빨간 글씨 */
+.account-result-error {
+  color: #e5484d;
+}
+
+/* 계정 목록: 기본 점과 여백 제거 */
+.account-list {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 계정 한 행: 아래 선으로 구분. 오른쪽은 나중에 버튼이 들어갈 자리 */
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #dddddd;
+  font-size: 14px;
+}
+
+/* 아이디·표시·만든 날짜: 좁으면 줄바꿈 */
+.account-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+/* 마스터 표시 */
+.account-badge {
+  padding: 0 8px;
+  border: 1px solid #111111;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+/* 만든 날짜 */
+.account-date {
+  color: #666666;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 좁은 화면: 추가 폼을 세로로 쌓고 입력칸과 버튼을 가로 가득 */
+@media (max-width: 480px) {
+  .account-form {
+    flex-direction: column;
+  }
+
+  /* 세로 배치에서는 높이가 늘어나거나 줄지 않게 함 */
+  .account-form > .account-input,
+  .account-password {
+    flex: none;
+  }
+}
