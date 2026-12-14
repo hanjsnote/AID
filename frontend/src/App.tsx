@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './App.css'
 import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
@@ -223,6 +223,13 @@ function App() {
     setAuthStatus('loggedOut')
   }
 
+  // 로그인 만료 안내를 남기고 로그인 화면으로 전환
+  // (실행 목록이 다시 불러오지 않도록 함수가 바뀌지 않게 둠)
+  const handleSessionExpired = useCallback(() => {
+    setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+    setAuthStatus('loggedOut')
+  }, [])
+
   // 이전 실패 문구를 지우고 삭제 확인 모달을 엶
   const handleOpenClearModal = () => {
     setClearError('')
@@ -375,7 +382,9 @@ function App() {
         )}
       </header>
       <main className="app-main">
-        {authStatus === 'loggedIn' && view === 'records' && <RecordsView />}
+        {authStatus === 'loggedIn' && view === 'records' && (
+          <RecordsView onSessionExpired={handleSessionExpired} />
+        )}
         {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
             {loadFailed && (
