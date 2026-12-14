@@ -1,18 +1,18 @@
 import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import case, select
+from sqlalchemy import case, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from aid.auth.password import hash_password, validate_password
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
-from aid.db.models import User
+from aid.db.models import User, UserSession
 
-# 마스터만 쓰는 계정 관리 API 파일 (전체 계정 목록 조회, 직원 계정 추가)
+# 마스터만 쓰는 계정 관리 API 파일 (전체 계정 목록 조회, 직원 계정 추가·비활성화·재활성화)
 
 router = APIRouter(prefix="/api/admin/users")
 
@@ -108,3 +108,46 @@ def create_staff(
         raise HTTPException(status_code=409, detail=DUPLICATE_USERNAME)
 
     return to_user_out(user)
+
+
+def find_staff(db: Session, user_id: int) -> User:
+    """상태를 바꿀 직원 계정을 찾음 (없는 계정이면 404, 마스터 계정이면 403)"""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="계정을 찾을 수 없어요")
+    if user.role == "master":
+        raise HTTPException(status_code=403, detail="마스터 계정은 바꿀 수 없어요")
+    return user
+
+
+@router.delete("/{user_id}/active", status_code=204)
+def deactivate_staff(
+    user_id: int,
+    current_user: User = Depends(require_master),
+    db: Session = Depends(get_db),
+) -> Response:
+    """직원 계정을 비활성화하고 모든 기기에서 로그아웃시킴 (이미 비활성이면 409)"""
+    user = find_staff(db, user_id)
+    if not user.is_active:
+        raise HTTPException(status_code=409, detail="이미 비활성화된 직원이에요")
+
+    user.is_active = False
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/{user_id}/active", status_code=204)
+def activate_staff(
+    user_id: int,
+    current_user: User = Depends(require_master),
+    db: Session = Depends(get_db),
+) -> Response:
+    """비활성 직원 계정을 다시 활성화함. 비밀번호는 그대로임 (이미 활성이면 409)"""
+    user = find_staff(db, user_id)
+    if user.is_active:
+        raise HTTPException(status_code=409, detail="이미 활성화된 직원이에요")
+
+    user.is_active = True
+    db.commit()
+    return Response(status_code=204)
