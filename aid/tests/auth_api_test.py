@@ -1,18 +1,32 @@
 from sqlalchemy import select
 
+from aid.auth.password import verify_password
+from aid.auth.session import SESSION_COOKIE_NAME, create_session
 from aid.db.models import User, UserSession, now_utc
 from datetime import timedelta
 
-# 로그인·로그아웃·내 정보 API(/api/auth/login, /logout, /me)를 확인하는 테스트 파일
+# 로그인·로그아웃·내 정보·비밀번호 변경 API(/api/auth/login, /logout, /me, /password)를 확인하는 테스트 파일
 
 URL = "/api/auth"
 GOOD = {"username": "boss", "password": "test1234"}
 BAD = {"username": "boss", "password": "wrong123"}
+CHANGE = {"currentPassword": "test1234", "newPassword": "newpass123"}
+WRONG_CURRENT = "현재 비밀번호가 맞지 않아요"
 
 
 def count_sessions(db_session) -> int:
     """sessions 테이블에 저장된 세션 개수"""
     return len(db_session.scalars(select(UserSession)).all())
+
+
+def find_user(db_session, username) -> User:
+    """아이디로 사용자를 찾음"""
+    return db_session.scalars(select(User).where(User.username == username)).one()
+
+
+def session_ids(db_session, user_id) -> list[str]:
+    """그 사용자에게 저장된 세션 id 목록"""
+    return list(db_session.scalars(select(UserSession.id).where(UserSession.user_id == user_id)))
 
 
 # boss/test1234로 로그인하면 204와 보안 쿠키가 오고 세션이 1개 저장되는지 확인
@@ -148,3 +162,115 @@ def test_logout_without_login(api_client):
     response = api_client.post(f"{URL}/logout")
 
     assert response.status_code == 204
+
+
+# 로그인 없이 비밀번호를 바꾸면 401인지 확인
+def test_change_password_requires_login(api_client):
+    response = api_client.put(f"{URL}/password", json=CHANGE)
+
+    assert response.status_code == 401
+
+
+# 현재 비밀번호가 맞으면 204이고 새 비밀번호의 해시로 바뀌는지 확인
+def test_change_password_success(logged_in_client, db_session):
+    response = logged_in_client.put(f"{URL}/password", json=CHANGE)
+    db_session.rollback()  # API가 commit하지 않았다면 여기서 되돌려짐
+    password_hash = find_user(db_session, "tester").password_hash
+
+    assert response.status_code == 204
+    assert verify_password(password_hash, "newpass123")
+    assert not verify_password(password_hash, "test1234")
+
+
+# 바꾼 뒤에도 지금 기기는 로그인 상태인지 확인
+def test_change_password_keeps_current_session(logged_in_client):
+    assert logged_in_client.put(f"{URL}/password", json=CHANGE).status_code == 204
+
+    response = logged_in_client.get(f"{URL}/me")
+
+    assert response.status_code == 200
+
+
+# 바꾸면 내 다른 기기 세션만 지워지고 다른 사용자 세션은 남는지 확인
+def test_change_password_deletes_other_sessions(logged_in_client, create_user, db_session):
+    tester_id = find_user(db_session, "tester").id
+    create_session(db_session, tester_id)
+    create_session(db_session, tester_id)
+    other_id = create_user("other", "test1234").id
+    other_session = create_session(db_session, other_id)
+
+    response = logged_in_client.put(f"{URL}/password", json=CHANGE)
+    db_session.rollback()  # API가 commit하지 않았다면 여기서 되돌려짐
+
+    assert response.status_code == 204
+    assert session_ids(db_session, tester_id) == [logged_in_client.cookies[SESSION_COOKIE_NAME]]
+    assert session_ids(db_session, other_id) == [other_session]
+
+
+# 바꾼 비밀번호로 다시 로그인되는지 확인
+def test_change_password_login_with_new(logged_in_client):
+    assert logged_in_client.put(f"{URL}/password", json=CHANGE).status_code == 204
+    logged_in_client.post(f"{URL}/logout")
+
+    response = logged_in_client.post(
+        f"{URL}/login", json={"username": "tester", "password": "newpass123"}
+    )
+
+    assert response.status_code == 204
+
+
+# 예전 비밀번호로는 로그인이 안 되는지 확인
+def test_change_password_old_password_fails(logged_in_client):
+    assert logged_in_client.put(f"{URL}/password", json=CHANGE).status_code == 204
+    logged_in_client.post(f"{URL}/logout")
+
+    response = logged_in_client.post(
+        f"{URL}/login", json={"username": "tester", "password": "test1234"}
+    )
+
+    assert response.status_code == 401
+
+
+# 현재 비밀번호가 틀리면 422이고 해시와 세션이 그대로인지 확인
+def test_change_password_wrong_current(logged_in_client, db_session):
+    before = find_user(db_session, "tester").password_hash
+
+    response = logged_in_client.put(
+        f"{URL}/password", json={"currentPassword": "wrongpass1", "newPassword": "newpass123"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == WRONG_CURRENT
+    assert find_user(db_session, "tester").password_hash == before
+    assert logged_in_client.get(f"{URL}/me").status_code == 200
+
+
+# 새 비밀번호가 8자 미만이면 422와 문자열 detail인지 확인
+def test_change_password_short_new(logged_in_client, db_session):
+    before = find_user(db_session, "tester").password_hash
+
+    response = logged_in_client.put(
+        f"{URL}/password", json={"currentPassword": "test1234", "newPassword": "1234567"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "비밀번호는 8자 이상이어야 합니다."
+    assert find_user(db_session, "tester").password_hash == before
+
+
+# 현재 비밀번호가 틀리고 새 비밀번호도 짧으면 현재 비밀번호 문구가 먼저 나오는지 확인
+def test_change_password_wrong_current_checked_first(logged_in_client):
+    response = logged_in_client.put(
+        f"{URL}/password", json={"currentPassword": "wrongpass1", "newPassword": "1234567"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == WRONG_CURRENT
+
+
+# 마스터도 자기 비밀번호를 바꿀 수 있는지 확인
+def test_change_password_master(master_client, db_session):
+    response = master_client.put(f"{URL}/password", json=CHANGE)
+
+    assert response.status_code == 204
+    assert verify_password(find_user(db_session, "boss").password_hash, "newpass123")
