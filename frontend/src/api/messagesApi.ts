@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../types/chat'
+import type { ChatMessage, MessageDiagnosis } from '../types/chat'
 import { SessionExpiredError } from './authApi'
 
 // 서버에 저장된 대화를 불러오고, 새 질문을 보내고, 대화를 지우는 API를 호출하는 파일
@@ -9,6 +9,7 @@ type ServerMessage = {
   role: 'user' | 'assistant'
   content: string
   createdAt: string
+  diagnosis: MessageDiagnosis | null
 }
 
 // 새 질문을 보낸 뒤 서버가 돌려주는 응답의 모양
@@ -19,7 +20,12 @@ type PostMessageResponse = {
 
 // 서버의 대화 한 줄을 화면에서 쓰는 모양으로 바꿈
 function toChatMessage(message: ServerMessage): ChatMessage {
-  return { id: message.id, role: message.role, text: message.content }
+  return {
+    id: message.id,
+    role: message.role,
+    text: message.content,
+    diagnosis: message.diagnosis,
+  }
 }
 
 // 응답이 실패면 에러를 던짐 (401은 세션 만료 에러)

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
-from aid.db.models import Message, User
+from aid.db.models import Diagnosis, Message, User
 from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
 
 # 로그인한 사용자의 대화를 불러오고, 저장하고, 지우는 API를 모아 둔 파일
@@ -30,6 +30,13 @@ class MessageCreate(BaseModel):
     ]
 
 
+class MessageDiagnosisOut(BaseModel):
+    """답변에 연결된 진단 정보 (recorded는 실행 목록에 추가했는지)"""
+
+    id: int
+    recorded: bool
+
+
 class MessageOut(BaseModel):
     """화면에 돌려주는 대화 한 줄"""
 
@@ -37,6 +44,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     createdAt: datetime
+    diagnosis: MessageDiagnosisOut | None
 
 
 class PostMessageResponse(BaseModel):
@@ -46,17 +54,25 @@ class PostMessageResponse(BaseModel):
     assistantMessage: MessageOut
 
 
-def to_message_out(message: Message) -> MessageOut:
-    """DB의 메시지를 응답 모양으로 바꿈 (시각에 timezone이 없으면 UTC를 붙임)"""
+def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> MessageOut:
+    """DB의 메시지를 응답 모양으로 바꿈 (시각에 timezone이 없으면 UTC를 붙임)
+    연결된 진단이 있으면 진단 id와 추가 여부도 담음"""
     created_at = message.created_at
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
+
+    diagnosis_out = None
+    if diagnosis is not None:
+        diagnosis_out = MessageDiagnosisOut(
+            id=diagnosis.id, recorded=diagnosis.recorded_at is not None
+        )
 
     return MessageOut(
         id=message.id,
         role=message.role,
         content=message.content,
         createdAt=created_at,
+        diagnosis=diagnosis_out,
     )
 
 
@@ -86,12 +102,13 @@ def get_messages(
     db: Session = Depends(get_db),
 ) -> list[MessageOut]:
     """내 대화 전체를 오래된 순으로 돌려줌"""
-    messages = db.scalars(
-        select(Message)
+    rows = db.execute(
+        select(Message, Diagnosis)
+        .outerjoin(Diagnosis, Diagnosis.message_id == Message.id)
         .where(Message.user_id == current_user.id)
         .order_by(Message.created_at, Message.id)
     )
-    return [to_message_out(message) for message in messages]
+    return [to_message_out(message, diagnosis) for message, diagnosis in rows]
 
 
 @router.post("", status_code=201)
@@ -100,7 +117,7 @@ def post_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> PostMessageResponse:
-    """새 질문의 답변을 만들고, 성공하면 질문과 답변을 함께 저장해 돌려줌"""
+    """새 질문의 답변을 만들고, 성공하면 질문과 답변(진단이 있으면 진단도)을 함께 저장해 돌려줌"""
     history = build_history(db, current_user.id, body.content)
 
     try:
@@ -110,16 +127,29 @@ def post_message(
         raise HTTPException(status_code=502, detail="AI 답변 생성 실패")
 
     question = Message(user_id=current_user.id, role="user", content=body.content)
-    answer = Message(user_id=current_user.id, role="assistant", content=reply)
+    answer = Message(user_id=current_user.id, role="assistant", content=reply.text)
 
     db.add(question)
     db.flush()  # 질문의 id가 답변보다 먼저 정해지게 함
     db.add(answer)
+    db.flush()  # 진단에 연결할 답변의 id를 확보함
+
+    diagnosis = None
+    if reply.diagnosis is not None:
+        diagnosis = Diagnosis(
+            user_id=current_user.id,
+            message_id=answer.id,
+            pattern_id=reply.diagnosis.pattern_id,
+            directions=reply.diagnosis.directions,
+            source="chat",
+        )
+        db.add(diagnosis)
+
     db.commit()
 
     return PostMessageResponse(
         userMessage=to_message_out(question),
-        assistantMessage=to_message_out(answer),
+        assistantMessage=to_message_out(answer, diagnosis),
     )
 
 

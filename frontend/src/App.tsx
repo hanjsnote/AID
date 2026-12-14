@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './App.css'
 import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
-import MessageList from './components/MessageList'
+import MessageList, { type SavedScroll } from './components/MessageList'
 import ChatInput from './components/ChatInput'
 import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
+import { recordDiagnosis } from './api/diagnosesApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
 import ConfirmModal from './components/ConfirmModal'
+import NavLinks, { ViewLink } from './components/NavLinks'
+import RecordsView from './components/RecordsView'
+import { readViewFromUrl, VIEW_PATHS, type View } from './view'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -65,6 +69,86 @@ function App() {
 
   // 삭제에 실패했을 때 모달에 보여줄 안내 문구
   const [clearError, setClearError] = useState('')
+
+  // 실행 목록에 추가할지 묻는 중인 진단 id (null이면 모달이 닫혀 있음)
+  const [recordTargetId, setRecordTargetId] = useState<number | null>(null)
+
+  // 실행 목록에 추가를 요청 중인지 저장
+  const [isRecording, setIsRecording] = useState(false)
+
+  // 추가에 실패했을 때 모달에 보여줄 안내 문구
+  const [recordError, setRecordError] = useState('')
+
+  // 지금 보고 있는 화면 (처음에는 주소를 읽어 정함)
+  const [view, setView] = useState<View>(readViewFromUrl)
+
+  // 스크롤되는 대화 목록 요소 (채팅 화면이 아니면 null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
+  // 채팅 화면을 떠날 때 저장한 스크롤 위치
+  const savedScrollRef = useRef<SavedScroll | null>(null)
+
+  // 채팅으로 가서 보여 줄 메시지 id (없으면 null)
+  const openTargetRef = useRef<number | null>(null)
+
+  // 화면이 바뀐 뒤 남은 이동 대상을 비움 (대화 목록이 그려지면 그쪽이 먼저 씀)
+  useLayoutEffect(() => {
+    openTargetRef.current = null
+  }, [view])
+
+  // 맨 아래 메시지의 id (한 번만 등록되는 popstate 처리에서도 읽을 수 있게 ref에 둠)
+  const lastMessageIdRef = useRef<number | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    lastMessageIdRef.current = messages[messages.length - 1]?.id
+  }, [messages])
+
+  // 대화 목록이 화면에 있으면 지금 스크롤 위치를 저장 (채팅이 아닌 화면에서는 저장값을 그대로 둠)
+  const saveChatScroll = () => {
+    const list = listRef.current
+    if (!list) return
+
+    savedScrollRef.current = { top: list.scrollTop, lastMessageId: lastMessageIdRef.current }
+  }
+
+  // 열려 있는 확인 모달을 모두 닫고 안내 문구를 지움 (요청 중이어도 닫음)
+  const closeModals = () => {
+    setIsClearModalOpen(false)
+    setClearError('')
+    setRecordTargetId(null)
+    setRecordError('')
+  }
+
+  // 뒤로/앞으로 가기를 하면 스크롤 위치를 저장하고 모달을 닫은 뒤 주소에 맞는 화면으로 바꿈
+  useEffect(() => {
+    const handlePopState = () => {
+      saveChatScroll()
+      closeModals()
+      setView(readViewFromUrl())
+    }
+
+    window.addEventListener('popstate', handlePopState)
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+    }
+  }, [])
+
+  // 링크를 누르면 주소를 바꾸고 화면을 옮김. 이미 그 화면이면 아무것도 하지 않음
+  const handleNavigate = (next: View) => {
+    if (next === view) return
+
+    saveChatScroll()
+    window.history.pushState(null, '', VIEW_PATHS[next])
+    closeModals()
+    setView(next)
+  }
+
+  // 보여 줄 메시지를 기억하고 채팅 화면으로 이동
+  const handleOpenMessage = (messageId: number) => {
+    openTargetRef.current = messageId
+    handleNavigate('chat')
+  }
 
   // 처음 들어오면 로그인 상태를 확인하고, 로그인돼 있으면 내 대화를 불러옴
   useEffect(() => {
@@ -126,6 +210,8 @@ function App() {
       }
 
       setCurrentUser(user)
+      // 다시 로그인하면 맨 아래부터 보이도록 저장한 스크롤 위치를 비움
+      savedScrollRef.current = null
       setAuthStatus('loggedIn')
     } catch (error) {
       setLoginError(toLoginMessage(error))
@@ -137,6 +223,7 @@ function App() {
   // 로그아웃: 서버에 알린 뒤(실패해도) 사용자·대화·안내 문구를 비우고 로그인 화면으로 전환
   const handleLogout = async () => {
     await logout()
+    savedScrollRef.current = null
     setCurrentUser(null)
     setMessages([])
     setLoadFailed(false)
@@ -144,8 +231,18 @@ function App() {
     setIsClearModalOpen(false)
     setIsClearing(false)
     setClearError('')
+    // 다음 사용자는 채팅부터 보이도록 주소와 화면을 되돌림
+    window.history.replaceState(null, '', VIEW_PATHS.chat)
+    setView('chat')
     setAuthStatus('loggedOut')
   }
+
+  // 로그인 만료 안내를 남기고 로그인 화면으로 전환
+  // (실행 목록이 다시 불러오지 않도록 함수가 바뀌지 않게 둠)
+  const handleSessionExpired = useCallback(() => {
+    setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+    setAuthStatus('loggedOut')
+  }, [])
 
   // 이전 실패 문구를 지우고 삭제 확인 모달을 엶
   const handleOpenClearModal = () => {
@@ -181,6 +278,60 @@ function App() {
     }
   }
 
+  // 이전 실패 문구를 지우고 실행 목록 추가 확인 모달을 엶
+  const handleOpenRecordModal = (diagnosisId: number) => {
+    setRecordError('')
+    setRecordTargetId(diagnosisId)
+  }
+
+  // 추가하지 않고 모달을 닫음
+  const handleCancelRecord = () => {
+    setRecordTargetId(null)
+    setRecordError('')
+  }
+
+  // 진단을 실행 목록에 추가하고 화면 표시를 바꿈. 세션 만료면 로그인 화면으로, 그 밖의 실패면 모달에 안내
+  const handleConfirmRecord = async () => {
+    const targetId = recordTargetId
+    if (targetId === null) return
+
+    setIsRecording(true)
+    setRecordError('')
+
+    try {
+      await recordDiagnosis(targetId)
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.diagnosis?.id === targetId
+            ? { ...message, diagnosis: { ...message.diagnosis, recorded: true } }
+            : message,
+        ),
+      )
+      setRecordTargetId(null)
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        setRecordTargetId(null)
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+      } else {
+        setRecordError((error as Error).message)
+      }
+    } finally {
+      setIsRecording(false)
+    }
+  }
+
+  // 실행 목록에서 뺀 진단의 답변에 [실행 목록에 추가] 버튼이 다시 보이게 함
+  const handleRecordRemoved = useCallback((diagnosisId: number) => {
+    setMessages((prev) =>
+      prev.map((message) =>
+        message.diagnosis?.id === diagnosisId
+          ? { ...message, diagnosis: { ...message.diagnosis, recorded: false } }
+          : message,
+      ),
+    )
+  }, [])
+
   // 질문을 서버에 보냄. 성공하면 임시 질문을 저장된 질문으로 바꾸고 답변을 추가, 실패하면 안내 문구를 추가
   const requestReply = async (text: string, tempId: number) => {
     setIsLoading(true)
@@ -203,7 +354,7 @@ function App() {
 
       setMessages((prev) => [
         ...prev,
-        { id: Date.now() + 1, role: 'assistant', text: errorText, isError: true },
+        { id: Date.now() + 1, role: 'assistant', text: errorText, isError: true, diagnosis: null },
       ])
     } finally {
       setIsLoading(false)
@@ -214,7 +365,7 @@ function App() {
   // 사용자의 메시지를 임시 id로 먼저 화면에 추가하고, 서버에 새 질문만 보낸다.
   const handleSend = async (text: string) => {
     const tempId = Date.now()
-    setMessages((prev) => [...prev, { id: tempId, role: 'user', text }])
+    setMessages((prev) => [...prev, { id: tempId, role: 'user', text, diagnosis: null }])
     await requestReply(text, tempId)
   }
 
@@ -234,23 +385,51 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>AID</h1>
+        <h1>
+          {authStatus === 'loggedIn' ? (
+            <ViewLink to="chat" onNavigate={handleNavigate}>
+              AID
+            </ViewLink>
+          ) : (
+            'AID'
+          )}
+        </h1>
         {authStatus === 'loggedIn' && (
-          <HeaderMenu
-            onLogout={handleLogout}
-            isLogoutDisabled={isLoading}
-            onClearMessages={handleOpenClearModal}
-            isClearDisabled={isLoading || !hasMessages}
-          />
+          <div className="header-actions">
+            <NavLinks view={view} onNavigate={handleNavigate} />
+            <HeaderMenu
+              onLogout={handleLogout}
+              isLogoutDisabled={isLoading}
+              onClearMessages={handleOpenClearModal}
+              isClearDisabled={isLoading || !hasMessages}
+            />
+          </div>
         )}
       </header>
       <main className="app-main">
-        {authStatus === 'loggedIn' && (
+        {authStatus === 'loggedIn' && view === 'records' && (
+          <RecordsView
+            isMaster={currentUser?.role === 'master'}
+            onSessionExpired={handleSessionExpired}
+            onOpenMessage={handleOpenMessage}
+            onRecordRemoved={handleRecordRemoved}
+          />
+        )}
+        {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
             {loadFailed && (
               <p className="load-error">대화 내역을 불러오지 못했어요. 새로고침해 주세요.</p>
             )}
-            {hasMessages && <MessageList messages={messages} onRetry={handleRetry} />}
+            {hasMessages && (
+              <MessageList
+                messages={messages}
+                listRef={listRef}
+                savedScrollRef={savedScrollRef}
+                openTargetRef={openTargetRef}
+                onRetry={handleRetry}
+                onRecordClick={handleOpenRecordModal}
+              />
+            )}
             <ChatInput onSend={handleSend} isLoading={isLoading || isClearing} />
           </div>
         )}
@@ -268,6 +447,18 @@ function App() {
         onCancel={handleCancelClear}
         isConfirming={isClearing}
         errorMessage={clearError}
+      />
+      <ConfirmModal
+        isOpen={recordTargetId !== null}
+        title="실행 목록에 추가"
+        message="이 진단을 실행 목록에 추가할까요?"
+        confirmText="추가"
+        cancelText="취소"
+        confirmVariant="primary"
+        onConfirm={handleConfirmRecord}
+        onCancel={handleCancelRecord}
+        isConfirming={isRecording}
+        errorMessage={recordError}
       />
     </div>
   )

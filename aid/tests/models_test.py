@@ -44,6 +44,14 @@ def test_user_is_active_default_true(db_engine, db_session):
     user = make_user(db_session)
     assert user.is_active is True
 
+# recorded_at 없이 진단을 저장했을 때 recorded_at이 None인지 확인
+def test_diagnosis_recorded_at_defaults_to_none(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    diagnosis = make_diagnosis(db_session, user)
+    db_session.refresh(diagnosis)
+    assert diagnosis.recorded_at is None
+
 # 같은 진단에 피드백을 두 번 저장하면 IntegrityError가 나는지 확인
 def test_feedback_one_per_diagnosis(db_engine, db_session):
     Base.metadata.create_all(db_engine)
