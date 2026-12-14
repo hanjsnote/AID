@@ -321,6 +321,17 @@ function App() {
     }
   }
 
+  // 실행 목록에서 뺀 진단의 답변에 [실행 목록에 추가] 버튼이 다시 보이게 함
+  const handleRecordRemoved = useCallback((diagnosisId: number) => {
+    setMessages((prev) =>
+      prev.map((message) =>
+        message.diagnosis?.id === diagnosisId
+          ? { ...message, diagnosis: { ...message.diagnosis, recorded: false } }
+          : message,
+      ),
+    )
+  }, [])
+
   // 질문을 서버에 보냄. 성공하면 임시 질문을 저장된 질문으로 바꾸고 답변을 추가, 실패하면 안내 문구를 추가
   const requestReply = async (text: string, tempId: number) => {
     setIsLoading(true)
@@ -401,6 +412,7 @@ function App() {
             isMaster={currentUser?.role === 'master'}
             onSessionExpired={handleSessionExpired}
             onOpenMessage={handleOpenMessage}
+            onRecordRemoved={handleRecordRemoved}
           />
         )}
         {authStatus === 'loggedIn' && view === 'chat' && (

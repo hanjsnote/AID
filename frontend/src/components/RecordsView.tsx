@@ -86,10 +86,13 @@ type RecordsViewProps = {
   onSessionExpired: () => void
   // 카드의 대화 보기를 눌렀을 때 그 메시지 id를 넘김
   onOpenMessage: (messageId: number) => void
+  // 목록에서 빼기에 성공했을 때 그 진단 id를 넘김
+  onRecordRemoved: (diagnosisId: number) => void
 }
 
 // 제목, 탭 두 개, 고른 탭의 진단 목록(한 페이지씩), 확인 모달을 보여 줌
-function RecordsView({ isMaster, onSessionExpired, onOpenMessage }: RecordsViewProps) {
+function RecordsView(props: RecordsViewProps) {
+  const { isMaster, onSessionExpired, onOpenMessage, onRecordRemoved } = props
   const [tab, setTab] = useState<FeedbackFilter>('pending')
 
   // 다시 불러오기를 요청한 횟수 (바뀌면 다시 불러옴)
@@ -195,6 +198,7 @@ function RecordsView({ isMaster, onSessionExpired, onOpenMessage }: RecordsViewP
 
     try {
       await runAction(action, targetId)
+      if (action === 'remove') onRecordRemoved(targetId)
       setModal(null)
       refreshList()
     } catch (error) {
