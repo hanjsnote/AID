@@ -125,7 +125,7 @@ body {
 
 /* 숫자 칸: 폭을 고정하고 오른쪽 정렬, 숫자 폭을 같게 */
 .insights-table .insights-number {
-  width: 72px;
+  width: 80px;
   padding-left: 2px;
   padding-right: 2px;
   text-align: right;
@@ -135,6 +135,38 @@ body {
 /* 숫자 열 이름: 넓은 화면에서는 한 줄로 표시 */
 .insights-table th.insights-number {
   white-space: nowrap;
+}
+
+/* 정렬 버튼: 열 이름처럼 보이게 테두리·배경 없이 칸 전체 폭에 오른쪽 정렬 */
+.insights-sort-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+/* 열 이름 뒷글자와 화살표는 떨어지지 않게 한 덩어리로 */
+.insights-sort-tail {
+  white-space: nowrap;
+}
+
+/* 정렬 화살표: 글꼴이 달라도 같은 폭을 차지 */
+.insights-sort-arrow {
+  display: inline-block;
+  width: 12px;
+  margin-left: 2px;
+  font-size: 10px;
+  text-align: center;
+}
+
+/* 정렬 중이 아닌 열의 화살표는 자리만 남기고 숨김 */
+.insights-table th:not([aria-sort]) .insights-sort-arrow {
+  visibility: hidden;
 }
 
 /* 패턴 ID 아래의 진단 유형 작은 글씨 */
