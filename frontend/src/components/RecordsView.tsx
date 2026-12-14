@@ -10,7 +10,7 @@ import RecordCard, { type RecordAction } from './RecordCard'
 // 카드의 버튼을 누르면 확인 모달을 거쳐 처리한 뒤 목록을 다시 불러옴
 
 // 한 페이지에 보여 주는 카드 개수
-const PAGE_SIZE = 2
+const PAGE_SIZE = 10
 
 // 탭에 쓰는 값·이름·빈 목록 문구
 const TABS: { filter: FeedbackFilter; label: string; emptyText: string }[] = [

@@ -1,7 +1,7 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { VIEW_PATHS, type View } from '../view'
 
-// 화면을 옮기는 링크와 헤더의 [채팅] [실행 목록] 묶음
+// 화면을 옮기는 링크와 헤더의 [채팅] [실행 목록] [인사이트 통계] 묶음
 
 // 링크 하나가 받는 값: 갈 화면, 누르면 할 동작, 모양, 지금 화면인지 여부
 type ViewLinkProps = {
@@ -42,7 +42,7 @@ type NavLinksProps = {
   onNavigate: (view: View) => void
 }
 
-// [채팅] [실행 목록] 링크를 보여주고 지금 화면을 표시함
+// [채팅] [실행 목록] [인사이트 통계] 링크를 보여주고 지금 화면을 표시함
 function NavLinks({ view, onNavigate }: NavLinksProps) {
   return (
     <nav className="nav-links">
@@ -56,6 +56,14 @@ function NavLinks({ view, onNavigate }: NavLinksProps) {
         onNavigate={onNavigate}
       >
         실행 목록
+      </ViewLink>
+      <ViewLink
+        to="insights"
+        className="nav-link"
+        isCurrent={view === 'insights'}
+        onNavigate={onNavigate}
+      >
+        인사이트 통계
       </ViewLink>
     </nav>
   )
