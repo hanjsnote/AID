@@ -96,7 +96,7 @@ function RecordCard({ record, isMaster, onAction, onOpenMessage }: RecordCardPro
             )}
             {feedback && <span aria-hidden="true">·</span>}
             <button type="button" className="record-text-button" onClick={() => onAction('remove')}>
-              목록에서 빼기
+              삭제
             </button>
           </span>
         )}
