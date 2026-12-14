@@ -383,7 +383,10 @@ function App() {
       </header>
       <main className="app-main">
         {authStatus === 'loggedIn' && view === 'records' && (
-          <RecordsView onSessionExpired={handleSessionExpired} />
+          <RecordsView
+            isMaster={currentUser?.role === 'master'}
+            onSessionExpired={handleSessionExpired}
+          />
         )}
         {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
