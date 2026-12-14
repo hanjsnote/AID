@@ -10,6 +10,9 @@ import { recordDiagnosis } from './api/diagnosesApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
 import ConfirmModal from './components/ConfirmModal'
+import NavLinks, { ViewLink } from './components/NavLinks'
+import RecordsView from './components/RecordsView'
+import { readViewFromUrl, VIEW_PATHS, type View } from './view'
 
 // 앱의 최상위 컴포넌트 파일. 상태를 관리하고 화면 조각을 조립
 
@@ -75,6 +78,40 @@ function App() {
 
   // 추가에 실패했을 때 모달에 보여줄 안내 문구
   const [recordError, setRecordError] = useState('')
+
+  // 지금 보고 있는 화면 (처음에는 주소를 읽어 정함)
+  const [view, setView] = useState<View>(readViewFromUrl)
+
+  // 열려 있는 확인 모달을 모두 닫고 안내 문구를 지움 (요청 중이어도 닫음)
+  const closeModals = () => {
+    setIsClearModalOpen(false)
+    setClearError('')
+    setRecordTargetId(null)
+    setRecordError('')
+  }
+
+  // 뒤로/앞으로 가기를 하면 모달을 닫고 주소에 맞는 화면으로 바꿈
+  useEffect(() => {
+    const handlePopState = () => {
+      closeModals()
+      setView(readViewFromUrl())
+    }
+
+    window.addEventListener('popstate', handlePopState)
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+    }
+  }, [])
+
+  // 링크를 누르면 주소를 바꾸고 화면을 옮김. 이미 그 화면이면 아무것도 하지 않음
+  const handleNavigate = (next: View) => {
+    if (next === view) return
+
+    window.history.pushState(null, '', VIEW_PATHS[next])
+    closeModals()
+    setView(next)
+  }
 
   // 처음 들어오면 로그인 상태를 확인하고, 로그인돼 있으면 내 대화를 불러옴
   useEffect(() => {
@@ -154,6 +191,9 @@ function App() {
     setIsClearModalOpen(false)
     setIsClearing(false)
     setClearError('')
+    // 다음 사용자는 채팅부터 보이도록 주소와 화면을 되돌림
+    window.history.replaceState(null, '', VIEW_PATHS.chat)
+    setView('chat')
     setAuthStatus('loggedOut')
   }
 
@@ -287,18 +327,30 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>AID</h1>
+        <h1>
+          {authStatus === 'loggedIn' ? (
+            <ViewLink to="chat" onNavigate={handleNavigate}>
+              AID
+            </ViewLink>
+          ) : (
+            'AID'
+          )}
+        </h1>
         {authStatus === 'loggedIn' && (
-          <HeaderMenu
-            onLogout={handleLogout}
-            isLogoutDisabled={isLoading}
-            onClearMessages={handleOpenClearModal}
-            isClearDisabled={isLoading || !hasMessages}
-          />
+          <div className="header-actions">
+            <NavLinks view={view} onNavigate={handleNavigate} />
+            <HeaderMenu
+              onLogout={handleLogout}
+              isLogoutDisabled={isLoading}
+              onClearMessages={handleOpenClearModal}
+              isClearDisabled={isLoading || !hasMessages}
+            />
+          </div>
         )}
       </header>
       <main className="app-main">
-        {authStatus === 'loggedIn' && (
+        {authStatus === 'loggedIn' && view === 'records' && <RecordsView />}
+        {authStatus === 'loggedIn' && view === 'chat' && (
           <div className="chat-layout">
             {loadFailed && (
               <p className="load-error">대화 내역을 불러오지 못했어요. 새로고침해 주세요.</p>

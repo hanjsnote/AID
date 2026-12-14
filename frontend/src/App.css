@@ -37,6 +37,58 @@ body {
   font-size: 20px;
 }
 
+/* 로고 링크: 제목 글자 모양 그대로 */
+.app-header h1 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 헤더 오른쪽: 화면 링크와 ⋯ 버튼을 나란히 배치 */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 화면 링크 묶음 */
+.nav-links {
+  display: flex;
+  gap: 4px;
+}
+
+/* 화면 링크 하나: 줄바꿈 없이 표시 */
+.nav-link {
+  padding: 6px 8px;
+  color: inherit;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* 지금 보고 있는 화면의 링크는 굵게 */
+.nav-link[aria-current='page'] {
+  font-weight: 700;
+}
+
+/* 실행 목록 화면: 대화 영역과 같은 너비 */
+.records-view {
+  width: 100%;
+  max-width: 720px;
+}
+
+/* 실행 목록 제목 */
+.records-title {
+  margin: 0 0 16px;
+  font-size: 18px;
+}
+
+/* 실행 목록이 비어 있을 때의 문구 */
+.records-empty {
+  margin: 0;
+  color: #666666;
+  font-size: 14px;
+}
+
 /* 제목을 뺀 나머지 영역: 대화 영역을 가로 가운데에 배치 */
 .app-main {
   flex: 1;
@@ -241,6 +293,7 @@ body {
   color: inherit;
   text-align: left;
   font-size: 14px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
