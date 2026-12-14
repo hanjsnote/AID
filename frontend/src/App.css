@@ -125,11 +125,16 @@ body {
 
 /* 숫자 칸: 폭을 고정하고 오른쪽 정렬, 숫자 폭을 같게 */
 .insights-table .insights-number {
-  width: 56px;
+  width: 72px;
   padding-left: 2px;
   padding-right: 2px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* 숫자 열 이름: 넓은 화면에서는 한 줄로 표시 */
+.insights-table th.insights-number {
+  white-space: nowrap;
 }
 
 /* 패턴 ID 아래의 진단 유형 작은 글씨 */
@@ -378,6 +383,16 @@ body {
 
   .pagination-separator {
     padding: 0;
+  }
+
+  /* 인사이트 표의 숫자 열: 좁은 화면에서는 폭을 줄임 */
+  .insights-table .insights-number {
+    width: 56px;
+  }
+
+  /* 숫자 열 이름: 좁은 화면에서는 줄바꿈 허용 ("효과 / 확인") */
+  .insights-table th.insights-number {
+    white-space: normal;
   }
 }
 
