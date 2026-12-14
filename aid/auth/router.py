@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from aid.auth.password import verify_password
+from aid.auth.password import hash_password, validate_password, verify_password
 from aid.auth.rate_limit import clear_failures, get_client_ip, raise_if_locked, record_failure
 from aid.auth.session import (
     SESSION_COOKIE_NAME,
@@ -13,9 +13,9 @@ from aid.auth.session import (
     get_current_user,
 )
 from aid.db.database import get_db
-from aid.db.models import User
+from aid.db.models import User, UserSession
 
-# 로그인, 로그아웃, 내 정보 확인 API를 모아 둔 파일
+# 로그인, 로그아웃, 내 정보 확인, 내 비밀번호 변경 API를 모아 둔 파일
 
 router = APIRouter(prefix="/api/auth")
 
@@ -27,6 +27,13 @@ class LoginRequest(BaseModel):
 
     username: str = Field(max_length=100)
     password: str = Field(max_length=200)
+
+
+class PasswordChangeRequest(BaseModel):
+    """비밀번호를 바꿀 때 보내는 현재 비밀번호와 새 비밀번호 (검사는 엔드포인트에서 함)"""
+
+    currentPassword: str
+    newPassword: str
 
 
 @router.post("/login", status_code=204)
@@ -65,3 +72,31 @@ def logout(request: Request, db: Session = Depends(get_db)) -> Response:
 def me(user: User = Depends(get_current_user)) -> dict[str, str]:
     """로그인한 사용자의 이름과 권한을 돌려줌"""
     return {"username": user.username, "role": user.role}
+
+
+@router.put("/password", status_code=204)
+def change_password(
+    body: PasswordChangeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """내 비밀번호를 바꾸고 다른 기기에서는 로그아웃시킴 (지금 기기는 로그인 유지)"""
+    # 401은 화면이 세션 만료로 보기 때문에 현재 비밀번호가 틀려도 422로 응답함
+    if not verify_password(user.password_hash, body.currentPassword):
+        raise HTTPException(status_code=422, detail="현재 비밀번호가 맞지 않아요")
+    try:
+        validate_password(body.newPassword)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+    user.password_hash = hash_password(body.newPassword)
+    # 쿠키 값이 곧 지금 세션의 id이므로, 그 세션만 남기고 지움
+    db.execute(
+        delete(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.id != request.cookies.get(SESSION_COOKIE_NAME),
+        )
+    )
+    db.commit()
+    return Response(status_code=204)

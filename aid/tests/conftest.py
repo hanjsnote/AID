@@ -71,3 +71,11 @@ def logged_in_client(api_client, create_user):
     response = api_client.post("/api/auth/login", json={"username": "tester", "password": "test1234"})
     assert response.status_code == 204
     return api_client
+
+@pytest.fixture
+def master_client(api_client, create_user):
+    """마스터 계정 boss를 만들고 로그인까지 마친 API 클라이언트"""
+    create_user("boss", "test1234", role="master")
+    response = api_client.post("/api/auth/login", json={"username": "boss", "password": "test1234"})
+    assert response.status_code == 204
+    return api_client
