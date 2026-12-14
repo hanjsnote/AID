@@ -2,6 +2,9 @@ from aid.engine.metrics import REQUIRED_METRICS, OPTIONAL_METRICS
 
 # 추출 결과를 보고 챗봇이 다음에 무엇을 할지 정하는 파일
 
+# 패턴표에 없는 조합일 때의 답변 (대화 기록에서 진단이 끝난 지점을 찾을 때도 씀)
+NO_MATCH_MESSAGE = "패턴표에 없는 조합이에요. 관리자에게 문의해 주세요."
+
 def plan_reply(extracted):
     """추출 결과를 보고 챗봇의 다음 행동을 정해 돌려준다"""
 
@@ -66,7 +69,7 @@ def build_message(plan, directions, diagnosis_result=None):
         metrics = ", ".join(plan["conflicts"])
         message = f"같은 지표를 서로 다르게 말씀하셨어요: {metrics}. 어느 쪽이 맞는지 알려 주세요."
     elif action == "ask_unresolved":
-        expressions = ", ".join(plan["unresolved"])
+        expressions = ", ".join(expression.rstrip(".") for expression in plan["unresolved"])
         message = f"이해하지 못한 표현이 있어요: {expressions}. 어떤 지표가 올랐는지 내렸는지 알려 주세요."
     elif action == "ask_missing":
         metrics = ", ".join(plan["missing_metrics"])
@@ -102,6 +105,6 @@ def format_diagnosis(diagnosis_result):
         )
 
     if status == "no_match":
-        return "패턴표에 없는 조합이에요. 관리자에게 문의해 주세요."
+        return NO_MATCH_MESSAGE
 
     raise ValueError(f"문장을 만들 수 없는 진단 상태입니다: {status}")

@@ -247,3 +247,12 @@ def test_build_message_diagnose_requires_result():
 
     with pytest.raises(ValueError):
         build_message(plan, {})
+
+# 마침표로 끝나는 이해 못 한 표현을 넣었을 때 문장에 마침표가 겹치지 않는지 확인
+def test_build_message_unresolved_no_double_period():
+    plan = {"action": "ask_unresolved", "unresolved": ["불분명합니다."]}
+
+    result = build_message(plan, {})
+
+    assert "불분명합니다" in result
+    assert ".." not in result
