@@ -940,3 +940,64 @@ body {
     flex: none;
   }
 }
+
+/* 계정 행: 버튼이 들어갈 자리가 없으면 다음 줄로 내림 */
+.account-row {
+  flex-wrap: wrap;
+}
+
+/* 계정 정보의 기준 폭을 글자 길이로 잡아, 넘칠 때 버튼이 내려가게 함 */
+.account-row .account-info {
+  flex-basis: auto;
+}
+
+/* 계정 행의 비활성화·다시 활성화 버튼: 오른쪽 끝에 배치 */
+.account-action-button {
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid #dddddd;
+  border-radius: 999px;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  color: #111111;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 계정 행 버튼에 마우스를 올리면 배경 표시 */
+.account-action-button:hover {
+  background: #f5f5f5;
+}
+
+/* 계정 확인 모달의 문구: 긴 아이디는 줄바꿈 */
+.accounts-view .confirm-message {
+  overflow-wrap: anywhere;
+}
+
+/* 모달의 입력칸 묶음: 세로로 배치 */
+.modal-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+/* 모달의 이름표와 입력칸 */
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #444444;
+}
+
+/* 모달 입력칸 (16px이면 모바일에서 자동 확대되지 않음) */
+.modal-field input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 16px;
+}

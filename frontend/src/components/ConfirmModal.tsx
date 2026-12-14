@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, type ReactNode } from 'react'
 
 // 확인·취소를 묻는 모달 컴포넌트 파일 (여러 기능에서 같이 씀)
 
@@ -15,6 +15,10 @@ type ConfirmModalProps = {
   errorMessage?: string
   // danger는 빨간 버튼, primary는 검정 버튼
   confirmVariant?: 'danger' | 'primary'
+  // 본문 문구 아래에 더 보여 줄 내용 (입력칸 등)
+  children?: ReactNode
+  // true면 취소 버튼을 그리지 않음
+  hideCancel?: boolean
 }
 
 // 화면을 덮는 확인 창. 바깥 클릭·Esc·취소 버튼으로 닫히며, 요청 중에는 닫히지 않음
@@ -29,6 +33,8 @@ function ConfirmModal({
   isConfirming,
   errorMessage,
   confirmVariant = 'danger',
+  children,
+  hideCancel = false,
 }: ConfirmModalProps) {
   // 모달 상자와 제목을 연결하는 id
   const titleId = useId()
@@ -68,16 +74,19 @@ function ConfirmModal({
           {title}
         </h2>
         <p className="confirm-message">{message}</p>
+        {children}
         {errorMessage && <p className="confirm-error">{errorMessage}</p>}
         <div className="confirm-buttons">
-          <button
-            type="button"
-            className="confirm-cancel-button"
-            disabled={isConfirming}
-            onClick={onCancel}
-          >
-            {cancelText}
-          </button>
+          {!hideCancel && (
+            <button
+              type="button"
+              className="confirm-cancel-button"
+              disabled={isConfirming}
+              onClick={onCancel}
+            >
+              {cancelText}
+            </button>
+          )}
           <button
             type="button"
             className={

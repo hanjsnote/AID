@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-// 헤더 오른쪽의 ⋯ 메뉴 버튼과 드롭다운(로그아웃, 대화 내역 삭제, 마스터용 계정 관리)
+// 헤더 오른쪽의 ⋯ 메뉴 버튼과 드롭다운(로그아웃, 대화 내역 삭제, 마스터용 계정 관리, 비밀번호 변경)
 
 // 메뉴가 받는 값: 항목별 동작과 비활성 여부
 type HeaderMenuProps = {
@@ -11,6 +11,7 @@ type HeaderMenuProps = {
   // 마스터일 때만 계정 관리 항목을 보여 줌
   isMaster: boolean
   onOpenAccounts: () => void
+  onChangePassword: () => void
 }
 
 // ⋯ 버튼을 누르면 메뉴가 열리고, 바깥 클릭·Esc·항목 클릭으로 닫힘
@@ -21,6 +22,7 @@ function HeaderMenu({
   isClearDisabled,
   isMaster,
   onOpenAccounts,
+  onChangePassword,
 }: HeaderMenuProps) {
   // 메뉴가 열려 있는지 저장
   const [isOpen, setIsOpen] = useState(false)
@@ -69,6 +71,12 @@ function HeaderMenu({
     onOpenAccounts()
   }
 
+  // 비밀번호 변경 항목을 누르면 메뉴를 닫고 변경 모달을 요청
+  const handlePasswordClick = () => {
+    setIsOpen(false)
+    onChangePassword()
+  }
+
   return (
     <div className="menu-wrapper" ref={wrapperRef}>
       <button
@@ -111,6 +119,14 @@ function HeaderMenu({
               계정 관리
             </button>
           )}
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={handlePasswordClick}
+          >
+            비밀번호 변경
+          </button>
         </div>
       )}
     </div>
