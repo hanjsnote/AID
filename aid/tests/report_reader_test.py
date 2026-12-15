@@ -121,7 +121,31 @@ def test_read_workbook_merged_cells_filled():
 
     assert book.get("주간", "B", 9) == "매체A"
     assert book.get("주간", "D", 2) == "전주"
-    assert "9 | B:매체A | E:1" in book.to_text()
+    lines = book.to_text().split("\n")
+
+    assert "2 | C~D:전주" in lines
+    assert "8 | B(~9행):매체A" in lines
+    assert "9 | E:1" in lines
+    assert not any(line.startswith("9 |") and "매체A" in line for line in lines)
+
+
+# 넓은 병합 범위는 텍스트에 한 번만 나오고 다른 칸은 그대로 나오는지 확인
+def test_read_workbook_merged_text_once():
+    long_text = "긴글" * 60
+    data = make_xlsx(
+        {"주간": {"B2": long_text, "B9": "구분", "E9": "값"}},
+        merges={"주간": ["B2:M7", "B9:D9"]},
+    )
+
+    book = read_workbook(data)
+    text = book.to_text()
+    lines = text.split("\n")
+
+    assert text.count("긴글") == 50
+    assert lines[1].startswith("2 | B~M(~7행):")
+    assert not any(line.startswith(f"{row} |") for row in range(3, 8) for line in lines)
+    assert "9 | B~D:구분 | E:값" in lines
+    assert book.get("주간", "M", 7) == long_text
 
 
 # 병합 범위가 읽은 행보다 길면 읽은 행까지만 채우는지 확인

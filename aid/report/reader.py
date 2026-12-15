@@ -40,6 +40,7 @@ class WorkbookData:
 
     sheet_names: tuple[str, ...]
     cells: dict[str, dict[tuple[str, int], object]]
+    merged: dict[str, tuple[tuple[int, int, int, int], ...]]
 
     def get(self, sheet: str, column: str, row: int) -> object:
         """시트·열·행으로 칸 값을 꺼낸다. 시트나 칸이 없으면 None."""
@@ -54,18 +55,56 @@ class WorkbookData:
         for name in self.sheet_names:
             lines = [f"## 시트: {name}"]
             rows: dict[int, list[tuple[str, object]]] = {}
+            anchors: dict[tuple[str, int], tuple[int, int, int, int]] = {}
+            skipped: set[tuple[str, int]] = set()
+
+            for area in self.merged.get(name, ()):
+                min_col, min_row, max_col, max_row = area
+                anchors[(get_column_letter(min_col), min_row)] = area
+
+                for r in range(min_row, max_row + 1):
+                    for c in range(min_col, max_col + 1):
+                        if (c, r) != (min_col, min_row):
+                            skipped.add((get_column_letter(c), r))
 
             for (column, row), value in self.cells.get(name, {}).items():
-                rows.setdefault(row, []).append((column, value))
+                if (column, row) in skipped:
+                    continue
+
+                label = column
+                area = anchors.get((column, row))
+
+                if area is not None:
+                    label = _merged_label(area)
+
+                rows.setdefault(row, []).append((label, value))
 
             for row in sorted(rows):
-                items = sorted(rows[row], key=lambda item: column_index_from_string(item[0]))
-                parts = [f"{column}:{_format_value(value)}" for column, value in items]
+                items = sorted(
+                    rows[row],
+                    key=lambda item: column_index_from_string(item[0].split("~")[0].split("(")[0]),
+                )
+                parts = [f"{label}:{_format_value(value)}" for label, value in items]
                 lines.append(f"{row} | " + " | ".join(parts))
 
             blocks.append("\n".join(lines))
 
         return "\n\n".join(blocks)
+
+
+def _merged_label(area: tuple[int, int, int, int]) -> str:
+    """병합 범위의 왼쪽 위 칸에 붙일 열 표시를 만든다. 예: B~M(~130행)."""
+
+    min_col, min_row, max_col, max_row = area
+    label = get_column_letter(min_col)
+
+    if max_col > min_col:
+        label += "~" + get_column_letter(max_col)
+
+    if max_row > min_row:
+        label += f"(~{max_row}행)"
+
+    return label
 
 
 def _is_blank(value: object) -> bool:
@@ -198,8 +237,10 @@ def _merged_ranges(archive: zipfile.ZipFile, path: str) -> list[str]:
 
 def _fill_merged(
     cells: dict[tuple[str, int], object], ranges: list[str], last_row: int
-) -> None:
-    """병합 범위의 왼쪽 위 값을 범위 안 다른 칸에도 넣는다. 40열, 살펴본 행까지만 채운다."""
+) -> tuple[tuple[int, int, int, int], ...]:
+    """병합 범위의 왼쪽 위 값을 범위 안 다른 칸에도 넣는다. 40열, 살펴본 행까지만 채우고, 채운 범위를 돌려준다."""
+
+    filled = []
 
     for text in ranges:
         min_col, min_row, max_col, max_row = range_boundaries(text)
@@ -208,9 +249,15 @@ def _fill_merged(
         if value is None:
             continue
 
-        for row in range(min_row, min(max_row, last_row) + 1):
-            for column in range(min_col, min(max_col, MAX_COLUMNS) + 1):
+        max_row = min(max_row, last_row)
+        max_col = min(max_col, MAX_COLUMNS)
+        filled.append((min_col, min_row, max_col, max_row))
+
+        for row in range(min_row, max_row + 1):
+            for column in range(min_col, max_col + 1):
                 cells.setdefault((get_column_letter(column), row), value)
+
+    return tuple(filled)
 
 
 def read_workbook(data: bytes) -> WorkbookData:
@@ -221,6 +268,7 @@ def read_workbook(data: bytes) -> WorkbookData:
 
     names: list[str] = []
     cells: dict[str, dict[tuple[str, int], object]] = {}
+    merged: dict[str, tuple[tuple[int, int, int, int], ...]] = {}
     wb = None
 
     try:
@@ -246,7 +294,7 @@ def read_workbook(data: bytes) -> WorkbookData:
 
             for name, title, last_row in read_sheets:
                 ranges = _merged_ranges(archive, paths[title])
-                _fill_merged(cells[name], ranges, last_row)
+                merged[name] = _fill_merged(cells[name], ranges, last_row)
     except (
         zipfile.BadZipFile,
         InvalidFileException,
@@ -262,4 +310,8 @@ def read_workbook(data: bytes) -> WorkbookData:
     if not any(cells.values()):
         raise ReportReadError(NO_CONTENT_MESSAGE)
 
-    return WorkbookData(sheet_names=tuple(names), cells=cells)
+    return WorkbookData(
+        sheet_names=tuple(names),
+        cells=cells,
+        merged={name: merged.get(name, ()) for name in names},
+    )
