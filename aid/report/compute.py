@@ -2,12 +2,15 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Protocol
+from typing import Literal, Protocol
 
+from aid.engine.direction import DOWN, UP, compute_direction
+from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report.schema import Level, PairTable, ReportMap, Role, SeriesTable
 
-# ReportMap이 가리키는 셀에서 두 기간의 원값을 읽어 단위별 결과로 만드는 파일.
-# 지표 계산(CTR 등), 상승/하락 판정, 진단은 여기서 하지 않는다.
+# ReportMap이 가리키는 셀에서 두 기간의 원값을 읽어 단위별 결과로 만들고,
+# 그 값으로 지표를 계산해 상승/하락을 정하는 파일.
+# 진단(패턴 조회)은 여기서 하지 않는다.
 
 # 이 지표들이 모두 0인 행은 "0인 행"(끝에 있으면 마감 전)으로 본다
 ZERO_CHECK_METRICS = ("impressions", "clicks", "cost")
@@ -398,3 +401,231 @@ def read_units(
         units.append(read_series_table(series_table, cells, today))
 
     return units
+
+
+# 여기부터는 읽은 원값으로 지표를 계산하고 진단할 수 있는지 판정하는 부분
+
+# 지표 이름은 엔진의 목록을 순서대로 풀어 쓴다 (순서가 바뀌면 테스트가 잡는다)
+IMPRESSIONS, CLICKS, CPC, COST, CTR, CPM = REQUIRED_METRICS
+REACH, FREQUENCY, CONVERSIONS, CPA, LANDING_VIEWS = OPTIONAL_METRICS
+
+# 진단에 꼭 필요한 원값 (검사하는 순서대로)
+REQUIRED_RAW = (("impressions", IMPRESSIONS), ("clicks", CLICKS), ("cost", COST))
+
+# 엔진의 방향 값과 표에 쓰는 방향 코드
+DIRECTION_CODES = {UP: "up", DOWN: "down", None: "same"}
+
+
+@dataclass(frozen=True)
+class MetricRow:
+    """원값 표의 한 줄. included가 False면 진단 입력에서 뺀 지표다."""
+
+    label: str
+    prev: float
+    curr: float
+    direction: Literal["up", "down", "same"]
+    computed: bool
+    included: bool
+
+
+@dataclass(frozen=True)
+class UnitMetrics:
+    """비교 단위 하나의 지표 표와 패턴엔진에 넣을 방향."""
+
+    name: str
+    level: Level
+    sheet: str
+    table_title: str
+    prev_label: str
+    curr_label: str
+    period_note: str | None
+    rows: tuple[MetricRow, ...]
+    directions: dict[str, str]
+    notices: tuple[str, ...]
+
+
+def _metric_row(label: str, prev: float, curr: float, computed: bool = False) -> MetricRow:
+    """두 값을 비교해 한 줄을 만든다. 변동이 없으면 진단 입력에서 뺀다."""
+
+    direction = DIRECTION_CODES[compute_direction(curr, prev)]
+
+    return MetricRow(label, prev, curr, direction, computed, direction != "same")
+
+
+def _required_problem(unit: UnitValues) -> str | None:
+    """필수 원값에 문제가 있으면 그 이유를, 없으면 None을 돌려준다."""
+
+    periods = (unit.prev, unit.curr)
+
+    for key, label in REQUIRED_RAW:
+        if any(key not in values for values in periods):
+            return f"보고서에서 {label}를 찾지 못했어요"
+
+    for key, label in REQUIRED_RAW:
+        if any(values[key] is None for values in periods):
+            return f"{label} 값을 읽지 못했어요"
+
+    for key, label in REQUIRED_RAW:
+        if any(values[key] <= 0 for values in periods):
+            return f"{label}가 0 이하인 기간이 있어 CTR·CPC·CPM을 계산할 수 없어요"
+
+    return None
+
+
+def _required_rows(
+    prev: dict[str, float | None], curr: dict[str, float | None]
+) -> list[MetricRow]:
+    """노출수·클릭수·매체비와 거기서 계산한 CTR·CPC·CPM 줄을 만든다."""
+
+    prev_imp, prev_clicks, prev_cost = (prev[key] for key, _ in REQUIRED_RAW)
+    curr_imp, curr_clicks, curr_cost = (curr[key] for key, _ in REQUIRED_RAW)
+
+    return [
+        _metric_row(IMPRESSIONS, prev_imp, curr_imp),
+        _metric_row(CLICKS, prev_clicks, curr_clicks),
+        _metric_row(COST, prev_cost, curr_cost),
+        _metric_row(CTR, prev_clicks / prev_imp, curr_clicks / curr_imp, True),
+        _metric_row(CPC, prev_cost / prev_clicks, curr_cost / curr_clicks, True),
+        _metric_row(
+            CPM, prev_cost / prev_imp * 1000, curr_cost / curr_imp * 1000, True
+        ),
+    ]
+
+
+def _unchanged_notice(label: str) -> str:
+    """변동이 없어 뺀 지표의 안내 문장을 만든다."""
+
+    return f"{label}는 변동이 없어 이 지표를 빼고 진단했어요"
+
+
+def _optional_raw(
+    unit: UnitValues, key: str, label: str, notices: list[str]
+) -> tuple[float, float] | None:
+    """선택 원값의 (이전, 이번) 값. 쓸 수 없으면 None. 못 읽은 경우는 안내를 남긴다."""
+
+    # 열이 없는 지표는 안내 없이 넘어간다
+    if key not in unit.prev or key not in unit.curr:
+        return None
+
+    prev, curr = unit.prev[key], unit.curr[key]
+
+    if prev is None or curr is None or prev < 0 or curr < 0:
+        notices.append(f"{label} 값을 읽지 못해 이 지표를 빼고 진단했어요")
+        return None
+
+    return prev, curr
+
+
+def _optional_rows(unit: UnitValues) -> tuple[list[MetricRow], list[str]]:
+    """선택 지표 줄과, 지표를 뺀 이유 안내를 만든다. 필수 원값이 정상일 때만 부른다."""
+
+    rows = []
+    notices = []
+
+    def add(row: MetricRow) -> None:
+        """줄을 추가하고, 변동이 없으면 안내를 남긴다."""
+
+        rows.append(row)
+
+        if not row.included:
+            notices.append(_unchanged_notice(row.label))
+
+    reach = _optional_raw(unit, "reach", REACH, notices)
+
+    if reach:
+        prev_reach, curr_reach = reach
+        add(_metric_row(REACH, prev_reach, curr_reach))
+
+        if 0 in reach:
+            notices.append("빈도는 도달수가 0인 기간이 있어 계산하지 못해 빼고 진단했어요")
+        else:
+            add(
+                _metric_row(
+                    FREQUENCY,
+                    unit.prev["impressions"] / prev_reach,
+                    unit.curr["impressions"] / curr_reach,
+                    True,
+                )
+            )
+
+    conversions = _optional_raw(unit, "conversions", CONVERSIONS, notices)
+
+    if conversions == (0, 0):
+        rows.append(_metric_row(CONVERSIONS, *conversions))
+        notices.append("전환수가 두 기간 모두 0이라 전환수·CPA를 빼고 진단했어요")
+    elif conversions:
+        prev_conversions, curr_conversions = conversions
+        add(_metric_row(CONVERSIONS, prev_conversions, curr_conversions))
+
+        if 0 in conversions:
+            notices.append("CPA는 전환수가 0인 기간이 있어 계산하지 못해 빼고 진단했어요")
+        else:
+            add(
+                _metric_row(
+                    CPA,
+                    unit.prev["cost"] / prev_conversions,
+                    unit.curr["cost"] / curr_conversions,
+                    True,
+                )
+            )
+
+    landing = _optional_raw(unit, "landing_page_views", LANDING_VIEWS, notices)
+
+    if landing:
+        add(_metric_row(LANDING_VIEWS, *landing))
+
+    return rows, notices
+
+
+def evaluate_unit(unit: UnitValues) -> UnitMetrics | UnitSkipped:
+    """단위 하나의 지표를 계산하고 방향을 정한다. 진단할 수 없으면 이유를 담아 돌려준다."""
+
+    def skip(reason: str) -> UnitSkipped:
+        """이 단위를 진단하지 못한다는 결과를 만든다."""
+
+        return UnitSkipped(
+            unit.name, unit.level, unit.sheet, unit.table_title, reason
+        )
+
+    problem = _required_problem(unit)
+
+    if problem:
+        return skip(problem)
+
+    required = _required_rows(unit.prev, unit.curr)
+
+    for row in required:
+        if not row.included:
+            return skip(f"{row.label} 변동이 없어 진단할 수 없어요")
+
+    optional, notices = _optional_rows(unit)
+    rows = (*required, *optional)
+
+    return UnitMetrics(
+        name=unit.name,
+        level=unit.level,
+        sheet=unit.sheet,
+        table_title=unit.table_title,
+        prev_label=unit.prev_label,
+        curr_label=unit.curr_label,
+        period_note=unit.period_note,
+        rows=rows,
+        directions={
+            row.label: UP if row.direction == "up" else DOWN
+            for row in rows
+            if row.included
+        },
+        notices=(*unit.notices, *notices),
+    )
+
+
+def evaluate_units(
+    units: list[UnitValues | UnitSkipped],
+) -> list[UnitMetrics | UnitSkipped]:
+    """main 단위만 계산한다. 이미 진단 못함인 단위는 그대로 두고 check 단위는 뺀다."""
+
+    return [
+        unit if isinstance(unit, UnitSkipped) else evaluate_unit(unit)
+        for unit in units
+        if isinstance(unit, UnitSkipped) or unit.role == "main"
+    ]

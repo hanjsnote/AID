@@ -1,7 +1,11 @@
 from datetime import date, datetime, timedelta
 
+from aid.engine.direction import DOWN, UP
 from aid.report.compute import (
     UnitSkipped,
+    UnitValues,
+    evaluate_unit,
+    evaluate_units,
     parse_dates,
     read_pair_table,
     read_series_table,
@@ -381,3 +385,284 @@ def test_read_units_collects_all():
     assert [unit.name for unit in result] == ["매체A", "매체B", "전체", "전체"]
     assert [unit.role for unit in result] == ["main", "main", "check", "main"]
     assert [unit.sheet for unit in result] == ["요약", "요약", "검증", "일별"]
+
+
+# 필수 6개가 모두 변하는 기본 원값 (노출, 클릭, 비용)
+BASE_PREV = {"impressions": 10000, "clicks": 100, "cost": 50000}
+BASE_CURR = {"impressions": 12000, "clicks": 150, "cost": 66000}
+
+
+def make_values(prev=None, curr=None, role="main", notices=()):
+    """기본 원값에 주어진 값을 덮어써 UnitValues를 만든다."""
+    return UnitValues(
+        name="매체A",
+        level="media",
+        role=role,
+        sheet="요약",
+        table_title="주간 비교",
+        prev_label="1주차",
+        curr_label="2주차",
+        period_note="12/07~12/20 비교",
+        prev={**BASE_PREV, **(prev or {})},
+        curr={**BASE_CURR, **(curr or {})},
+        notices=notices,
+    )
+
+
+def rows_by_label(result):
+    """지표 이름으로 줄을 찾을 수 있게 바꾼다."""
+    return {row.label: row for row in result.rows}
+
+
+def pairs(rows):
+    """줄마다 (이전 값, 이번 값)을 뽑는다."""
+    return [(row.prev, row.curr) for row in rows]
+
+
+def skip_reason(prev=None, curr=None):
+    """진단 못함 결과인지 확인하고 그 이유를 돌려준다."""
+    result = evaluate_unit(make_values(prev=prev, curr=curr))
+
+    assert isinstance(result, UnitSkipped)
+    return result.reason
+
+
+# 노출·클릭·비용을 넣어 CTR·CPC·CPM 값과 방향, 지표 이름을 확인
+def test_evaluate_unit_required_metrics():
+    result = evaluate_unit(make_values())
+
+    assert [row.label for row in result.rows] == [
+        "노출수", "클릭수", "매체비", "CTR", "CPC", "CPM",
+    ]
+    assert pairs(result.rows) == [
+        (10000, 12000),
+        (100, 150),
+        (50000, 66000),
+        (0.01, 0.0125),
+        (500, 440),
+        (5000, 5500),
+    ]
+    assert [row.direction for row in result.rows] == [
+        "up", "up", "up", "up", "down", "up",
+    ]
+    assert [row.computed for row in result.rows] == [False] * 3 + [True] * 3
+    assert all(row.included for row in result.rows)
+    assert result.directions == {
+        "노출수": UP, "클릭수": UP, "매체비": UP, "CTR": UP, "CPC": DOWN, "CPM": UP,
+    }
+
+
+# 원값이 모두 올라도 CTR·CPC·CPM은 내려가는지 확인
+def test_evaluate_unit_ratio_direction_independent():
+    result = evaluate_unit(
+        make_values(
+            prev={"impressions": 1000, "clicks": 100, "cost": 10000},
+            curr={"impressions": 2000, "clicks": 150, "cost": 12000},
+        )
+    )
+
+    assert [result.directions[name] for name in ("CTR", "CPC", "CPM")] == [DOWN] * 3
+
+
+# 이번 기간에 비용 키가 없으면 매체비를 못 찾았다고 하는지 확인
+def test_evaluate_unit_required_not_mapped():
+    unit = make_values()
+    del unit.curr["cost"]
+
+    result = evaluate_unit(unit)
+
+    assert result == UnitSkipped(
+        "매체A", "media", "요약", "주간 비교", "보고서에서 매체비를 찾지 못했어요"
+    )
+
+
+# 이전 클릭수가 None이면 읽지 못했다고 하는지 확인
+def test_evaluate_unit_required_unreadable():
+    assert skip_reason(prev={"clicks": None}) == "클릭수 값을 읽지 못했어요"
+
+
+# 이전 비용이 0이면 계산할 수 없다고 하는지 확인
+def test_evaluate_unit_required_zero():
+    assert skip_reason(prev={"cost": 0}, curr={"cost": 5000}) == (
+        "매체비가 0 이하인 기간이 있어 CTR·CPC·CPM을 계산할 수 없어요"
+    )
+
+
+# 이번 노출수가 음수면 계산할 수 없다고 하는지 확인
+def test_evaluate_unit_required_negative():
+    assert skip_reason(curr={"impressions": -200}) == (
+        "노출수가 0 이하인 기간이 있어 CTR·CPC·CPM을 계산할 수 없어요"
+    )
+
+
+# 노출수 None과 비용 키 없음이 함께면 키 없음을 먼저 알려 주는지 확인
+def test_evaluate_unit_check_order():
+    unit = make_values(prev={"impressions": None})
+    del unit.curr["cost"]
+
+    assert evaluate_unit(unit).reason == "보고서에서 매체비를 찾지 못했어요"
+
+
+# 클릭수가 두 기간 같으면 진단 못함인지 확인
+def test_evaluate_unit_required_unchanged():
+    assert skip_reason(curr={"clicks": 100}) == "클릭수 변동이 없어 진단할 수 없어요"
+
+
+# 원값은 달라도 CTR이 같으면 진단 못함인지 확인
+def test_evaluate_unit_ratio_unchanged():
+    reason = skip_reason(
+        prev={"impressions": 1000, "clicks": 100, "cost": 10000},
+        curr={"impressions": 2000, "clicks": 200, "cost": 30000},
+    )
+
+    assert reason == "CTR 변동이 없어 진단할 수 없어요"
+
+
+# 전환 10→20, 비용 50000→60000을 넣어 전환수와 CPA가 포함되는지 확인
+def test_evaluate_unit_conversions_and_cpa():
+    result = evaluate_unit(
+        make_values(
+            prev={"conversions": 10},
+            curr={"impressions": 11000, "cost": 60000, "conversions": 20},
+        )
+    )
+    optional = result.rows[6:]
+
+    assert [row.label for row in optional] == ["전환수", "CPA"]
+    assert pairs(optional) == [(10, 20), (5000, 3000)]
+    assert [row.direction for row in optional] == ["up", "down"]
+    assert [row.computed for row in optional] == [False, True]
+    assert all(row.included for row in optional)
+    assert len(result.directions) == 8
+    assert (result.directions["전환수"], result.directions["CPA"]) == (UP, DOWN)
+
+
+# 전환 5→5, 비용 증가를 넣어 전환수는 빼고 CPA는 포함하는지 확인
+def test_evaluate_unit_conversions_unchanged():
+    result = evaluate_unit(
+        make_values(prev={"conversions": 5}, curr={"conversions": 5})
+    )
+    rows = rows_by_label(result)
+
+    assert not rows["전환수"].included
+    assert rows["CPA"].included
+    assert "전환수" not in result.directions
+    assert result.directions["CPA"] == UP
+    assert result.notices == ("전환수는 변동이 없어 이 지표를 빼고 진단했어요",)
+
+
+# 전환 0→0을 넣어 안내 한 줄로 전환수·CPA를 빼는지 확인
+def test_evaluate_unit_conversions_both_zero():
+    result = evaluate_unit(
+        make_values(prev={"conversions": 0}, curr={"conversions": 0})
+    )
+    rows = rows_by_label(result)
+
+    assert not rows["전환수"].included
+    assert "CPA" not in rows
+    assert "전환수" not in result.directions
+    assert result.notices == ("전환수가 두 기간 모두 0이라 전환수·CPA를 빼고 진단했어요",)
+
+
+# 전환 0→5를 넣어 전환수는 포함하고 CPA만 빼는지 확인
+def test_evaluate_unit_conversions_zero_one_side():
+    result = evaluate_unit(
+        make_values(prev={"conversions": 0}, curr={"conversions": 5})
+    )
+
+    assert result.directions["전환수"] == UP
+    assert "CPA" not in rows_by_label(result)
+    assert result.notices == (
+        "CPA는 전환수가 0인 기간이 있어 계산하지 못해 빼고 진단했어요",
+    )
+
+
+# 전환과 비용이 같은 비율로 늘어 CPA가 같으면 CPA만 빼는지 확인
+def test_evaluate_unit_cpa_fixed():
+    result = evaluate_unit(
+        make_values(
+            prev={"cost": 10000, "conversions": 10},
+            curr={"cost": 20000, "conversions": 20},
+        )
+    )
+
+    assert rows_by_label(result)["CPA"].included is False
+    assert "CPA" not in result.directions
+    assert result.directions["전환수"] == UP
+    assert result.notices == ("CPA는 변동이 없어 이 지표를 빼고 진단했어요",)
+
+
+# 이번 전환수가 None이면 전환수·CPA 없이 안내하는지 확인
+def test_evaluate_unit_optional_unreadable():
+    result = evaluate_unit(
+        make_values(prev={"conversions": 10}, curr={"conversions": None})
+    )
+
+    assert not {"전환수", "CPA"} & set(rows_by_label(result))
+    assert result.notices == ("전환수 값을 읽지 못해 이 지표를 빼고 진단했어요",)
+
+
+# 전환수 열이 없으면 행도 안내도 없는지 확인
+def test_evaluate_unit_optional_not_mapped():
+    result = evaluate_unit(make_values())
+
+    assert not {"전환수", "CPA"} & set(rows_by_label(result))
+    assert result.notices == ()
+
+
+# 도달 5000→4000, 노출 10000→12000을 넣어 도달수와 빈도를 확인
+def test_evaluate_unit_reach_and_frequency():
+    result = evaluate_unit(
+        make_values(prev={"reach": 5000}, curr={"reach": 4000})
+    )
+    optional = result.rows[6:]
+
+    assert [row.label for row in optional] == ["도달수", "빈도"]
+    assert pairs(optional) == [(5000, 4000), (2, 3)]
+    assert [row.direction for row in optional] == ["down", "up"]
+    assert [row.computed for row in optional] == [False, True]
+    assert (result.directions["도달수"], result.directions["빈도"]) == (DOWN, UP)
+
+
+# 랜딩페이지 조회수 300→250을 넣어 하락으로 포함하는지 확인
+def test_evaluate_unit_landing_page_views():
+    result = evaluate_unit(
+        make_values(
+            prev={"landing_page_views": 300}, curr={"landing_page_views": 250}
+        )
+    )
+    row = result.rows[-1]
+
+    assert (row.label, row.direction, row.included) == (
+        "랜딩페이지 조회수", "down", True,
+    )
+    assert result.directions["랜딩페이지 조회수"] == DOWN
+
+
+# main·check·진단 못함을 섞어 넣어 check만 빠지고 순서가 유지되는지 확인
+def test_evaluate_units_main_only():
+    skipped = UnitSkipped("전체", "total", "일별", "일별 성과", "날짜를 읽지 못했어요")
+    first = make_values()
+    last = make_values(curr={"clicks": 100})
+
+    result = evaluate_units([first, make_values(role="check"), skipped, last])
+
+    assert result == [evaluate_unit(first), skipped, evaluate_unit(last)]
+
+
+# 단위 정보·기간 설명·기존 안내가 그대로 이어지는지 확인
+def test_evaluate_unit_keeps_unit_info():
+    notice = "도달수는 날짜별로 합칠 수 없어 제외했어요"
+    result = evaluate_unit(
+        make_values(
+            prev={"conversions": 5}, curr={"conversions": 5}, notices=(notice,)
+        )
+    )
+
+    assert (result.name, result.level, result.sheet, result.table_title) == (
+        "매체A", "media", "요약", "주간 비교",
+    )
+    assert (result.prev_label, result.curr_label) == ("1주차", "2주차")
+    assert result.period_note == "12/07~12/20 비교"
+    assert result.notices[0] == notice
+    assert len(result.notices) == 2
