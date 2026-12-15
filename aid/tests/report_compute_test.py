@@ -2,8 +2,12 @@ from datetime import date, datetime, timedelta
 
 from aid.engine.direction import DOWN, UP
 from aid.report.compute import (
+    UnitMetrics,
     UnitSkipped,
     UnitValues,
+    add_total,
+    analyze_report,
+    analyze_units,
     evaluate_unit,
     evaluate_units,
     parse_dates,
@@ -11,6 +15,7 @@ from aid.report.compute import (
     read_series_table,
     read_units,
     to_number,
+    verify_unit,
 )
 from aid.report.schema import PairTable, PairUnit, ReportMap, SeriesTable
 
@@ -84,7 +89,7 @@ def series_table(last_row, granularity="day", columns=None, sheet="일별"):
     )
 
 
-def pair_table(role="main", units=None, sheet="요약"):
+def pair_table(role="main", units=None, sheet="요약", prev_columns=None):
     """전주 값은 B·C열, 이번 주 값은 E·F열에 있는 두 기간 표를 만든다."""
     return PairTable(
         sheet=sheet,
@@ -93,7 +98,7 @@ def pair_table(role="main", units=None, sheet="요약"):
         cost_vat="unknown",
         prev_label=None,
         curr_label=None,
-        prev_columns={"impressions": "B", "clicks": "C"},
+        prev_columns=prev_columns or {"impressions": "B", "clicks": "C"},
         curr_columns={"impressions": "E", "clicks": "F", "cost": "G"},
         units=units or (PairUnit(name="전체", level="total", prev_row=3, curr_row=7),),
     )
@@ -392,16 +397,25 @@ BASE_PREV = {"impressions": 10000, "clicks": 100, "cost": 50000}
 BASE_CURR = {"impressions": 12000, "clicks": 150, "cost": 66000}
 
 
-def make_values(prev=None, curr=None, role="main", notices=()):
+def make_values(
+    prev=None,
+    curr=None,
+    role="main",
+    notices=(),
+    name="매체A",
+    level="media",
+    prev_label="1주차",
+    curr_label="2주차",
+):
     """기본 원값에 주어진 값을 덮어써 UnitValues를 만든다."""
     return UnitValues(
-        name="매체A",
-        level="media",
+        name=name,
+        level=level,
         role=role,
         sheet="요약",
         table_title="주간 비교",
-        prev_label="1주차",
-        curr_label="2주차",
+        prev_label=prev_label,
+        curr_label=curr_label,
         period_note="12/07~12/20 비교",
         prev={**BASE_PREV, **(prev or {})},
         curr={**BASE_CURR, **(curr or {})},
@@ -666,3 +680,220 @@ def test_evaluate_unit_keeps_unit_info():
     assert result.period_note == "12/07~12/20 비교"
     assert result.notices[0] == notice
     assert len(result.notices) == 2
+
+
+# 전체 행이 없으면 매체 값을 더해 전체를 맨 앞에 만드는지 확인
+def test_add_total_sums_media():
+    units = [
+        make_values(
+            prev={"impressions": 1000, "clicks": 10, "cost": 5000},
+            curr={"impressions": 1200, "clicks": 20, "cost": 6000},
+        ),
+        make_values(
+            name="매체B",
+            prev={"impressions": 500, "clicks": 5, "cost": 2000},
+            curr={"impressions": 400, "clicks": 4, "cost": 1000},
+        ),
+    ]
+    original = list(units)
+
+    result = add_total(units)
+    total = result[0]
+
+    assert units == original
+    assert len(result) == 3
+    assert result[1:] == original
+    assert (total.name, total.level, total.role) == ("전체(매체 합산)", "total", "main")
+    assert (total.sheet, total.table_title) == ("", "매체 2개 합산")
+    assert (total.prev_label, total.curr_label) == ("1주차", "2주차")
+    assert total.period_note == "12/07~12/20 비교"
+    assert total.prev == {"impressions": 1500, "clicks": 15, "cost": 7000}
+    assert total.curr == {"impressions": 1600, "clicks": 24, "cost": 7000}
+    assert total.notices == ("매체 2개의 값을 더해 계산했어요",)
+
+
+# 보고서에 전체 행(진단 못함 포함)이 있으면 만들지 않는지 확인
+def test_add_total_skips_when_total_exists():
+    media = [make_values(), make_values(name="매체B")]
+    units = [make_values(name="전체", level="total"), *media]
+    skipped = UnitSkipped("전체", "total", "일별", "일별 성과", "날짜를 읽지 못했어요")
+
+    assert add_total(units) == units
+    assert add_total([skipped, *media]) == [skipped, *media]
+
+
+# 매체가 하나면 만들지 않는지 확인
+def test_add_total_skips_single_media():
+    units = [make_values()]
+
+    assert add_total(units) == units
+
+
+# 매체끼리 비교 기간이 다르면 만들지 않는지 확인
+def test_add_total_skips_different_periods():
+    units = [make_values(), make_values(name="매체B", curr_label="3주차")]
+
+    assert add_total(units) == units
+
+
+# 진단 못함인 매체가 있으면 만들지 않는지 확인
+def test_add_total_skips_when_media_skipped():
+    skipped = UnitSkipped("매체C", "media", "일별", "일별 성과", "날짜를 읽지 못했어요")
+    units = [make_values(), make_values(name="매체B"), skipped]
+
+    assert add_total(units) == units
+
+
+# 일부 매체에만 있는 지표는 전체에서 빼고 안내하는지 확인
+def test_add_total_common_metrics_only():
+    units = [
+        make_values(prev={"conversions": 1}, curr={"conversions": 2}),
+        make_values(name="매체B"),
+    ]
+
+    total = add_total(units)[0]
+
+    assert "conversions" not in total.prev
+    assert "conversions" not in total.curr
+    assert total.notices[1:] == ("전환수는 일부 매체에만 있어 전체에서는 뺐어요",)
+
+
+# 한 매체라도 못 읽은 지표는 전체에서도 못 읽음인지 확인
+def test_add_total_none_propagates():
+    units = [make_values(curr={"clicks": None}), make_values(name="매체B")]
+
+    total = add_total(units)[0]
+
+    assert total.curr["clicks"] is None
+    assert total.prev["clicks"] == 200
+
+
+# 도달수는 매체끼리 더하지 않는지 확인
+def test_add_total_drops_reach():
+    reach = {"reach": 1000}
+    units = [
+        make_values(prev=reach, curr=reach),
+        make_values(name="매체B", prev=reach, curr=reach),
+    ]
+
+    total = add_total(units)[0]
+
+    assert "reach" not in total.prev
+    assert "reach" not in total.curr
+    assert total.notices[1:] == ("도달수는 매체끼리 합칠 수 없어 뺐어요",)
+
+
+# 검증 단위는 더하지 않고 순서대로 남기는지 확인
+def test_add_total_keeps_check_units():
+    units = [
+        make_values(),
+        make_values(name="전체", level="total", role="check"),
+        make_values(name="매체B"),
+    ]
+
+    result = add_total(units)
+
+    assert result[0].prev["impressions"] == 20000
+    assert result[1:] == units
+
+
+# 이름이 달라도 값이 같으면 일치로 보는지 확인(복붙 오류)
+def test_verify_unit_match_by_values():
+    unit = make_values(name="매체C")
+    check = make_values(name="매체B", role="check")
+
+    assert verify_unit(unit, [check]) == "match"
+
+
+# 이름은 같은데 값이 다르면 불일치로 보는지 확인
+def test_verify_unit_mismatch_same_name():
+    unit = make_values(name="매체B")
+    check = make_values(name="매체B", role="check", curr={"impressions": 99999})
+
+    assert verify_unit(unit, [check]) == "mismatch"
+
+
+# 짝이 없으면 표시 없음인지 확인
+def test_verify_unit_none():
+    check = make_values(name="매체B", role="check", curr={"impressions": 99999})
+
+    assert verify_unit(make_values(), [check]) == "none"
+    assert verify_unit(make_values(), []) == "none"
+
+
+# 차이 1까지는 같은 값으로 보는지 확인
+def test_verify_unit_tolerance():
+    near = make_values(role="check", curr={"cost": 66001})
+    far = make_values(role="check", curr={"cost": 66002})
+
+    assert verify_unit(make_values(), [near]) == "match"
+    assert verify_unit(make_values(), [far]) == "mismatch"
+
+
+# 전체 만들기·검증·계산을 순서대로 하고 check는 결과에서 빼는지 확인
+def test_analyze_units_pipeline():
+    other = {
+        "prev": {"impressions": 3000, "clicks": 30, "cost": 9000},
+        "curr": {"impressions": 4000, "clicks": 50, "cost": 10000},
+    }
+    units = [
+        make_values(),
+        make_values(name="매체B", **other),
+        make_values(
+            name="합계",
+            level="total",
+            role="check",
+            prev={"impressions": 13000, "clicks": 130, "cost": 59000},
+            curr={"impressions": 16000, "clicks": 200, "cost": 76000},
+        ),
+        make_values(role="check"),
+    ]
+
+    result = analyze_units(units)
+
+    assert len(result) == 3
+    assert all(isinstance(unit, UnitMetrics) for unit in result)
+    assert [unit.name for unit in result] == ["전체(매체 합산)", "매체A", "매체B"]
+    assert [unit.verification for unit in result] == ["match", "match", "none"]
+
+
+# 셀에서 읽어 결과까지 한 번에 만드는지 확인
+def test_analyze_report_reads_cells():
+    cells = FakeCells()
+    put_row(cells, 3, sheet="요약", B=1000, C=10, D=5000)
+    put_row(cells, 4, sheet="요약", B=2000, C=30, D=8000)
+    put_row(cells, 7, sheet="요약", E=1500, F=20, G=6000)
+    put_row(cells, 8, sheet="요약", E=2500, F=50, G=9000)
+    units = (
+        PairUnit(name="매체A", level="media", prev_row=3, curr_row=7),
+        PairUnit(name="매체B", level="media", prev_row=4, curr_row=8),
+    )
+    table = pair_table(
+        units=units, prev_columns={"impressions": "B", "clicks": "C", "cost": "D"}
+    )
+    report_map = ReportMap(
+        report_type="performance",
+        report_title=None,
+        pair_tables=(table,),
+        series_tables=(),
+        item_tables=(),
+        notes=(),
+        ignored=(),
+    )
+
+    result = analyze_report(report_map, cells, TODAY)
+
+    assert len(result) == 3
+    assert result[0].name == "전체(매체 합산)"
+    assert pairs(result[0].rows[:3]) == [(3000, 4000), (40, 70), (13000, 15000)]
+
+
+# 도달수가 두 기간 모두 0이면 안내 한 줄로 도달수·빈도를 빼는지 확인
+def test_evaluate_unit_reach_both_zero():
+    result = evaluate_unit(make_values(prev={"reach": 0}, curr={"reach": 0}))
+    rows = rows_by_label(result)
+
+    assert not rows["도달수"].included
+    assert "빈도" not in rows
+    assert "도달수" not in result.directions
+    assert result.notices == ("도달수가 두 기간 모두 0이라 도달수·빈도를 빼고 진단했어요",)

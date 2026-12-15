@@ -1,15 +1,23 @@
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Literal, Protocol
 
 from aid.engine.direction import DOWN, UP, compute_direction
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
-from aid.report.schema import Level, PairTable, ReportMap, Role, SeriesTable
+from aid.report.schema import (
+    RAW_METRICS,
+    Level,
+    PairTable,
+    ReportMap,
+    Role,
+    SeriesTable,
+)
 
 # ReportMap이 가리키는 셀에서 두 기간의 원값을 읽어 단위별 결과로 만들고,
 # 그 값으로 지표를 계산해 상승/하락을 정하는 파일.
+# 전체 행이 없으면 매체 값을 더해 전체를 만들고, 대표 표 값을 검증 표와 대조한다.
 # 진단(패턴 조회)은 여기서 하지 않는다.
 
 # 이 지표들이 모두 0인 행은 "0인 행"(끝에 있으면 마감 전)으로 본다
@@ -442,6 +450,7 @@ class UnitMetrics:
     rows: tuple[MetricRow, ...]
     directions: dict[str, str]
     notices: tuple[str, ...]
+    verification: Literal["match", "mismatch", "none"] = "none"
 
 
 def _metric_row(label: str, prev: float, curr: float, computed: bool = False) -> MetricRow:
@@ -532,7 +541,10 @@ def _optional_rows(unit: UnitValues) -> tuple[list[MetricRow], list[str]]:
 
     reach = _optional_raw(unit, "reach", REACH, notices)
 
-    if reach:
+    if reach == (0, 0):
+        rows.append(_metric_row(REACH, *reach))
+        notices.append("도달수가 두 기간 모두 0이라 도달수·빈도를 빼고 진단했어요")
+    elif reach:
         prev_reach, curr_reach = reach
         add(_metric_row(REACH, prev_reach, curr_reach))
 
@@ -629,3 +641,147 @@ def evaluate_units(
         for unit in units
         if isinstance(unit, UnitSkipped) or unit.role == "main"
     ]
+
+
+# 여기부터는 매체 합으로 전체를 만들고, 검증 표와 대조하고, 전 과정을 묶는 부분
+
+# 원값 키와 화면에 보여 줄 지표 이름 (도달수는 합치지 않아서 없다)
+SUM_LABELS = {
+    "impressions": IMPRESSIONS,
+    "clicks": CLICKS,
+    "cost": COST,
+    "conversions": CONVERSIONS,
+    "landing_page_views": LANDING_VIEWS,
+}
+
+TOTAL_NAME = "전체(매체 합산)"
+
+
+def add_total(
+    units: list[UnitValues | UnitSkipped],
+) -> list[UnitValues | UnitSkipped]:
+    """보고서에 전체가 없으면 매체 값을 더한 전체 단위를 맨 앞에 넣은 새 목록을 만든다."""
+
+    # check 단위를 뺀 목록. UnitSkipped는 항상 대표 표에서만 나온다
+    mains = [
+        unit for unit in units if isinstance(unit, UnitSkipped) or unit.role == "main"
+    ]
+
+    # 전체가 이미 있거나(진단 못함 포함), 빠진 매체가 있어 합이 모자라면 만들지 않는다
+    if any(
+        unit.level == "total" or isinstance(unit, UnitSkipped) for unit in mains
+    ):
+        return list(units)
+
+    # 여기까지 왔으면 mains는 모두 값을 읽은 매체 단위다
+    if len(mains) < 2:
+        return list(units)
+
+    if len({(unit.prev_label, unit.curr_label) for unit in mains}) != 1:
+        return list(units)
+
+    # 모든 매체의 두 기간에 다 있는 지표만 더한다
+    metrics = [
+        metric
+        for metric in RAW_METRICS
+        if metric in SUM_LABELS
+        and all(metric in unit.prev and metric in unit.curr for unit in mains)
+    ]
+    found = {key for unit in mains for key in (*unit.prev, *unit.curr)}
+    count = len(mains)
+
+    notices = [f"매체 {count}개의 값을 더해 계산했어요"]
+    notices.extend(
+        f"{SUM_LABELS[metric]}는 일부 매체에만 있어 전체에서는 뺐어요"
+        for metric in RAW_METRICS
+        if metric in SUM_LABELS and metric in found and metric not in metrics
+    )
+
+    if "reach" in found:
+        notices.append("도달수는 매체끼리 합칠 수 없어 뺐어요")
+
+    period_notes = {unit.period_note for unit in mains}
+
+    total = UnitValues(
+        name=TOTAL_NAME,
+        level="total",
+        role="main",
+        sheet="",
+        table_title=f"매체 {count}개 합산",
+        prev_label=mains[0].prev_label,
+        curr_label=mains[0].curr_label,
+        period_note=mains[0].period_note if len(period_notes) == 1 else None,
+        prev=_sum_rows([{m: unit.prev[m] for m in metrics} for unit in mains]),
+        curr=_sum_rows([{m: unit.curr[m] for m in metrics} for unit in mains]),
+        notices=tuple(notices),
+    )
+
+    return [total, *units]
+
+
+def _check_values(unit: UnitValues) -> list[float] | None:
+    """대조에 쓰는 노출·클릭·비용의 두 기간 값 6개. 하나라도 없으면 None."""
+
+    values = [
+        period.get(metric)
+        for period in (unit.prev, unit.curr)
+        for metric in ZERO_CHECK_METRICS
+    ]
+
+    return None if None in values else values
+
+
+def verify_unit(
+    unit: UnitValues, checks: list[UnitValues]
+) -> Literal["match", "mismatch", "none"]:
+    """대표 표 단위를 검증 표와 값으로 대조한다.
+
+    검증 표는 머리글이 틀릴 수 있어 이름이 달라도 값이 같으면 일치로 본다.
+    """
+
+    values = _check_values(unit)
+
+    if values is not None:
+        for check in checks:
+            others = _check_values(check)
+
+            if others is not None and all(
+                abs(value - other) <= 1 for value, other in zip(values, others)
+            ):
+                return "match"
+
+    if any(check.name == unit.name for check in checks):
+        return "mismatch"
+
+    return "none"
+
+
+def analyze_units(
+    units: list[UnitValues | UnitSkipped],
+) -> list[UnitMetrics | UnitSkipped]:
+    """전체 만들기, 지표 계산, 검증 대조를 차례로 한다. check 단위는 결과에서 뺀다."""
+
+    checks = []
+    mains = []
+
+    for unit in add_total(units):
+        if isinstance(unit, UnitValues) and unit.role == "check":
+            checks.append(unit)
+        else:
+            mains.append(unit)
+
+    # evaluate_units는 main 목록을 순서대로 하나씩 바꾸므로 위치로 짝이 맞는다
+    return [
+        replace(result, verification=verify_unit(unit, checks))
+        if isinstance(result, UnitMetrics)
+        else result
+        for unit, result in zip(mains, evaluate_units(mains))
+    ]
+
+
+def analyze_report(
+    report_map: ReportMap, cells: CellValues, today: date
+) -> list[UnitMetrics | UnitSkipped]:
+    """보고서 셀을 읽어 단위별 지표 결과까지 한 번에 만든다."""
+
+    return analyze_units(read_units(report_map, cells, today))
