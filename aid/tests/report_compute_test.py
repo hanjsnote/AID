@@ -12,12 +12,20 @@ from aid.report.compute import (
     evaluate_units,
     parse_dates,
     read_pair_table,
+    read_row_metric_table,
     read_series_table,
     read_units,
     to_number,
     verify_unit,
 )
-from aid.report.schema import PairTable, PairUnit, ReportMap, SeriesTable
+from aid.report.schema import (
+    PairTable,
+    PairUnit,
+    ReportMap,
+    RowMetricTable,
+    RowMetricUnit,
+    SeriesTable,
+)
 
 # 보고서 셀에서 두 기간의 원값을 읽는 compute.py를 확인하는 테스트.
 # 2026-12-01은 화요일, 2026-12-07은 월요일이다.
@@ -102,6 +110,42 @@ def pair_table(role="main", units=None, sheet="요약", prev_columns=None):
         curr_columns={"impressions": "E", "clicks": "F", "cost": "G"},
         units=units or (PairUnit(name="전체", level="total", prev_row=3, curr_row=7),),
     )
+
+
+def row_metric_table(role="main", sheet="지표형"):
+    """전주 값은 C열, 이번 주 값은 D열에 있고 네이버(5~7행)·META(8~10행) 단위가 있는 표를 만든다."""
+    return RowMetricTable(
+        sheet=sheet,
+        title="매체별 지표",
+        role=role,
+        cost_vat="unknown",
+        prev_label=None,
+        curr_label=None,
+        prev_column="C",
+        curr_column="D",
+        units=(
+            RowMetricUnit(
+                name="네이버",
+                level="media",
+                rows={"impressions": 5, "clicks": 6, "cost": 7},
+            ),
+            RowMetricUnit(
+                name="META",
+                level="media",
+                rows={"impressions": 8, "clicks": 9, "cost": 10},
+            ),
+        ),
+    )
+
+
+def fill_row_metric(cells, sheet="지표형"):
+    """지표가 행인 표에 네이버·META의 전주(C열)·이번 주(D열) 값을 채운다."""
+    put_row(cells, 5, sheet=sheet, C=1000, D=1200)
+    put_row(cells, 6, sheet=sheet, C=10, D=18)
+    put_row(cells, 7, sheet=sheet, C=5000, D=6600)
+    put_row(cells, 8, sheet=sheet, C=2000, D=2500)
+    put_row(cells, 9, sheet=sheet, C=40, D=60)
+    put_row(cells, 10, sheet=sheet, C=9000, D=10000)
 
 
 # 숫자 칸 12345, 12.5를 넣어 그대로 실수가 되는지 확인
@@ -212,6 +256,36 @@ def test_read_pair_table_unreadable_cell():
 
     assert unit.curr == {"impressions": 2000.0, "clicks": None, "cost": 5000.0}
     assert unit.prev == {"impressions": 1000.0, "clicks": 10.0}
+
+
+# 지표가 행인 표를 지표마다 행, 기간마다 열로 읽고 빈 라벨은 기본 라벨이 되는지 확인
+def test_read_row_metric_table_values():
+    cells = FakeCells()
+    fill_row_metric(cells)
+
+    naver, meta = read_row_metric_table(row_metric_table(role="check"), cells)
+
+    assert naver.prev == {"impressions": 1000.0, "clicks": 10.0, "cost": 5000.0}
+    assert naver.curr == {"impressions": 1200.0, "clicks": 18.0, "cost": 6600.0}
+    assert meta.prev == {"impressions": 2000.0, "clicks": 40.0, "cost": 9000.0}
+    assert meta.curr == {"impressions": 2500.0, "clicks": 60.0, "cost": 10000.0}
+    assert (naver.prev_label, naver.curr_label) == ("이전 기간", "이번 기간")
+    assert (naver.role, meta.role) == ("check", "check")
+    assert (naver.name, meta.name) == ("네이버", "META")
+    assert naver.period_note is None
+    assert naver.notices == ()
+
+
+# 네이버 이번 주 클릭 칸에 "#VALUE!"를 넣어 그 지표만 None이 되는지 확인
+def test_read_row_metric_table_unreadable_cell():
+    cells = FakeCells()
+    fill_row_metric(cells)
+    put_row(cells, 6, sheet="지표형", D="#VALUE!")
+
+    naver, _ = read_row_metric_table(row_metric_table(), cells)
+
+    assert naver.curr == {"impressions": 1200.0, "clicks": None, "cost": 6600.0}
+    assert naver.prev == {"impressions": 1000.0, "clicks": 10.0, "cost": 5000.0}
 
 
 # 12/01~12/27 매일 값을 넣어 마지막 두 완전한 주를 비교하는지 확인
@@ -390,6 +464,28 @@ def test_read_units_collects_all():
     assert [unit.name for unit in result] == ["매체A", "매체B", "전체", "전체"]
     assert [unit.role for unit in result] == ["main", "main", "check", "main"]
     assert [unit.sheet for unit in result] == ["요약", "요약", "검증", "일별"]
+
+
+# 두 기간 표, 지표가 행인 표, 일별 표 순서로 모으는지 확인
+def test_read_units_includes_row_metric():
+    cells = FakeCells()
+    last_row = fill_days(cells, date(2026, 12, 7), date(2026, 12, 20))
+    report_map = ReportMap(
+        report_type="performance",
+        report_title=None,
+        pair_tables=(pair_table(),),
+        series_tables=(series_table(last_row),),
+        item_tables=(),
+        notes=(),
+        ignored=(),
+        row_metric_tables=(row_metric_table(),),
+    )
+
+    result = read_units(report_map, cells, TODAY)
+
+    assert len(result) == 4
+    assert [unit.name for unit in result] == ["전체", "네이버", "META", "전체"]
+    assert [unit.sheet for unit in result] == ["요약", "지표형", "지표형", "일별"]
 
 
 # 필수 6개가 모두 변하는 기본 원값 (노출, 클릭, 비용)
@@ -886,6 +982,62 @@ def test_analyze_report_reads_cells():
     assert len(result) == 3
     assert result[0].name == "전체(매체 합산)"
     assert pairs(result[0].rows[:3]) == [(3000, 4000), (40, 70), (13000, 15000)]
+
+
+# 지표가 행인 표만 있는 보고서도 전체 합산과 매체 계산까지 되는지 확인
+def test_analyze_report_row_metric():
+    cells = FakeCells()
+    fill_row_metric(cells)
+    report_map = ReportMap(
+        report_type="performance",
+        report_title=None,
+        pair_tables=(),
+        series_tables=(),
+        item_tables=(),
+        notes=(),
+        ignored=(),
+        row_metric_tables=(row_metric_table(),),
+    )
+
+    result = analyze_report(report_map, cells, TODAY)
+
+    assert [unit.name for unit in result] == ["전체(매체 합산)", "네이버", "META"]
+    assert all(isinstance(unit, UnitMetrics) for unit in result)
+
+    ctr = rows_by_label(result[1])["CTR"]
+
+    assert ctr.prev == 10 / 1000
+    assert ctr.curr == 18 / 1200
+
+
+# 지표가 행인 검증 표로도 값 대조가 되는지 확인
+def test_analyze_units_row_metric_check():
+    cells = FakeCells()
+    put_row(cells, 5, sheet="검증", C=BASE_PREV["impressions"], D=BASE_CURR["impressions"])
+    put_row(cells, 6, sheet="검증", C=BASE_PREV["clicks"], D=BASE_CURR["clicks"])
+    put_row(cells, 7, sheet="검증", C=BASE_PREV["cost"], D=BASE_CURR["cost"])
+    table = RowMetricTable(
+        sheet="검증",
+        title="검증 표",
+        role="check",
+        cost_vat="unknown",
+        prev_label=None,
+        curr_label=None,
+        prev_column="C",
+        curr_column="D",
+        units=(
+            RowMetricUnit(
+                name="매체A",
+                level="media",
+                rows={"impressions": 5, "clicks": 6, "cost": 7},
+            ),
+        ),
+    )
+
+    result = analyze_units([make_values(), *read_row_metric_table(table, cells)])
+
+    assert len(result) == 1
+    assert result[0].verification == "match"
 
 
 # 도달수가 두 기간 모두 0이면 안내 한 줄로 도달수·빈도를 빼는지 확인

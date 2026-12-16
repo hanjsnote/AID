@@ -371,6 +371,22 @@ def test_parse_report_map_pair_duplicate_column():
     assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
 
 
+# 일별 표에서 두 지표가 같은 열이면 거절하는지 확인
+def test_parse_report_map_series_duplicate_column():
+    data = make_valid_map()
+    data["series_tables"][0]["columns"] = make_columns(impressions="D", clicks="D")
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
+# 항목 표에서 두 지표가 같은 열이면 거절하는지 확인
+def test_parse_report_map_item_duplicate_column():
+    data = make_valid_map()
+    data["item_tables"][0]["columns"] = make_columns(impressions="G", clicks="G")
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
 # 두 기간이 같은 칸을 가리키면 거절하는지 확인
 def test_parse_report_map_pair_same_cell():
     data = make_valid_map()

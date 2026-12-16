@@ -12,11 +12,13 @@ from aid.report.schema import (
     PairTable,
     ReportMap,
     Role,
+    RowMetricTable,
     SeriesTable,
 )
 
 # ReportMap이 가리키는 셀에서 두 기간의 원값을 읽어 단위별 결과로 만들고,
 # 그 값으로 지표를 계산해 상승/하락을 정하는 파일.
+# 지표가 행인 표(지표마다 행, 기간마다 열)도 읽어 같은 형태로 만든다.
 # 전체 행이 없으면 매체 값을 더해 전체를 만들고, 대표 표 값을 검증 표와 대조한다.
 # 진단(패턴 조회)은 여기서 하지 않는다.
 
@@ -196,6 +198,33 @@ def read_pair_table(table: PairTable, cells: CellValues) -> list[UnitValues]:
             period_note=None,
             prev=_read_metrics(cells, table.sheet, table.prev_columns, unit.prev_row),
             curr=_read_metrics(cells, table.sheet, table.curr_columns, unit.curr_row),
+            notices=(),
+        )
+        for unit in table.units
+    ]
+
+
+def read_row_metric_table(table: RowMetricTable, cells: CellValues) -> list[UnitValues]:
+    """지표가 행인 표에서 단위마다 지표별 행의 이전 열·이번 열 값을 읽는다."""
+
+    return [
+        UnitValues(
+            name=unit.name,
+            level=unit.level,
+            role=table.role,
+            sheet=table.sheet,
+            table_title=table.title,
+            prev_label=table.prev_label or DEFAULT_PREV_LABEL,
+            curr_label=table.curr_label or DEFAULT_CURR_LABEL,
+            period_note=None,
+            prev={
+                metric: to_number(cells.get(table.sheet, table.prev_column, row))
+                for metric, row in unit.rows.items()
+            },
+            curr={
+                metric: to_number(cells.get(table.sheet, table.curr_column, row))
+                for metric, row in unit.rows.items()
+            },
             notices=(),
         )
         for unit in table.units
@@ -398,12 +427,15 @@ def read_series_table(
 def read_units(
     report_map: ReportMap, cells: CellValues, today: date
 ) -> list[UnitValues | UnitSkipped]:
-    """보고서의 모든 비교 단위를 두 기간 표, 날짜별 표 순서로 모은다."""
+    """보고서의 모든 비교 단위를 두 기간 표, 지표가 행인 표, 날짜별 표 순서로 모은다."""
 
     units = []
 
     for pair_table in report_map.pair_tables:
         units.extend(read_pair_table(pair_table, cells))
+
+    for row_metric_table in report_map.row_metric_tables:
+        units.extend(read_row_metric_table(row_metric_table, cells))
 
     for series_table in report_map.series_tables:
         units.append(read_series_table(series_table, cells, today))

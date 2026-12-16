@@ -375,6 +375,9 @@ def _columns(value, path):
     if not columns:
         _fail(path, "열이 지정된 지표가 하나는 있어야 해요")
 
+    if len(set(columns.values())) < len(columns):
+        _fail(path, "서로 다른 지표가 같은 칸을 가리켜요")
+
     return columns
 
 
@@ -539,7 +542,7 @@ def _ignored_block(value, path):
 
 
 def _check_pair_cells(table, path):
-    """두 기간 표의 단위마다 같은 칸을 두 번 가리키는 매핑이 없는지 확인한다."""
+    """두 기간 표의 단위마다 전주와 이번 주가 같은 칸을 가리키지 않는지 확인한다."""
 
     for index, unit in enumerate(table.units):
         unit_path = f"{path}.units[{index}]"
@@ -551,10 +554,6 @@ def _check_pair_cells(table, path):
             metric: (column, unit.curr_row)
             for metric, column in table.curr_columns.items()
         }
-
-        for cells in (prev_cells, curr_cells):
-            if len(set(cells.values())) < len(cells):
-                _fail(unit_path, "서로 다른 지표가 같은 칸을 가리켜요")
 
         for metric, cell in prev_cells.items():
             if curr_cells.get(metric) == cell:
