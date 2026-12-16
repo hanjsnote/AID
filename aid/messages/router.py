@@ -1,7 +1,7 @@
 import logging
 
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from openai import OpenAIError
@@ -46,6 +46,7 @@ class MessageOut(BaseModel):
     content: str
     createdAt: datetime
     diagnosis: MessageDiagnosisOut | None
+    report: dict[str, Any] | None = None
 
 
 class PostMessageResponse(BaseModel):
@@ -55,9 +56,13 @@ class PostMessageResponse(BaseModel):
     assistantMessage: MessageOut
 
 
-def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> MessageOut:
+def to_message_out(
+    message: Message,
+    diagnosis: Diagnosis | None = None,
+    report: dict[str, Any] | None = None,
+) -> MessageOut:
     """DB의 메시지를 응답 모양으로 바꿈 (시각에 timezone이 없으면 UTC를 붙임)
-    연결된 진단이 있으면 진단 id와 추가 여부도 담음"""
+    연결된 진단이 있으면 진단 id와 추가 여부도, 보고서 결과 카드(report)가 있으면 그대로 담음"""
     created_at = message.created_at
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
@@ -74,6 +79,7 @@ def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> Mess
         content=message.content,
         createdAt=created_at,
         diagnosis=diagnosis_out,
+        report=report,
     )
 
 

@@ -14,6 +14,7 @@ from aid.report.compose import (
     diagnose_units,
     format_row_values,
     recordable_flags,
+    with_recorded,
 )
 from aid.report.compute import MetricRow, UnitMetrics, UnitSkipped
 from aid.report.schema import ReportMap
@@ -533,3 +534,24 @@ def test_build_payload_json_roundtrip():
     )
 
     assert json.loads(json.dumps(payload, ensure_ascii=False)) == payload
+
+
+def make_recorded_payload():
+    return {"cards": [{"diagnosisId": 41}, {"diagnosisId": 42}, {"diagnosisId": None}]}
+
+
+# 진단 id 41, 42, None 카드와 recorded_ids {41}을 넣고, 41 카드만 recorded가 True인지 확인
+def test_with_recorded_marks_recorded_cards():
+    result = with_recorded(make_recorded_payload(), {41})
+
+    assert [card["recorded"] for card in result["cards"]] == [True, False, False]
+
+
+# 같은 payload를 넣고, 원본 카드에는 recorded 키가 생기지 않고 반환값이 다른 객체인지 확인
+def test_with_recorded_keeps_original_payload():
+    payload = make_recorded_payload()
+
+    result = with_recorded(payload, {41})
+
+    assert result is not payload
+    assert all("recorded" not in card for card in payload["cards"])

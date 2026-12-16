@@ -482,3 +482,13 @@ def test_build_history_chat_keeps_full(logged_in_client, db_session):
     history, _ = build_history(db_session, user.id, "새 질문")
 
     assert contents_of(history) == ["질문1", "진단 답변", "질문2", "새 질문"]
+
+
+# 채팅 메시지를 보내고, 질문·답변 응답의 report가 모두 None인지 확인
+def test_post_message_response_has_null_report(logged_in_client):
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["userMessage"]["report"] is None
+    assert body["assistantMessage"]["report"] is None

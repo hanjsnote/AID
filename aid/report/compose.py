@@ -1,3 +1,5 @@
+import copy
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -13,6 +15,7 @@ from aid.report.schema import ReportMap
 # GPT 기억용 짧은 요약 텍스트(단위·패턴 ID·진단 유형·지표 방향)를 만들고,
 # 화면에 보여 주고 저장할 카드 JSON(payload)을 조립한다.
 # 매칭된 매체 카드가 있으면 전체 카드는 참고용이라 실행 목록에 추가할 수 없다(recordable_flags).
+# 응답을 만들 때는 카드마다 "실행 목록에 있음(recorded)" 상태를 복사본에 붙인다(with_recorded).
 
 # 리워드형 보고서 요약·카드에 붙이는 안내 문구
 REWARD_NOTICE = "지표에 따른 분석 결과이며, 리워드 요소는 반영하지 않았습니다."
@@ -347,3 +350,19 @@ def build_payload(
             {"unitName": s.name, "level": s.level, "reason": s.reason} for s in skipped
         ],
     }
+
+
+def with_recorded(payload: dict, recorded_ids: set[int]) -> dict:
+    """응답용으로 카드마다 "실행 목록에 있음"(recorded) 상태를 붙인 복사본을 돌려준다.
+
+    DB에 저장한 payload는 바꾸지 않고, 응답용 복사본에만 recorded를 붙인다.
+    카드의 진단 번호가 있고 recorded_ids에 들어 있으면 True, 아니면 False.
+    """
+
+    result = copy.deepcopy(payload)
+
+    for card in result["cards"]:
+        diagnosis_id = card["diagnosisId"]
+        card["recorded"] = diagnosis_id is not None and diagnosis_id in recorded_ids
+
+    return result
