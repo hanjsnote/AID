@@ -1,0 +1,78 @@
+import argparse
+import dataclasses
+import json
+import logging
+import sys
+from datetime import date
+
+from dotenv import load_dotenv
+
+from aid.report.compute import UnitMetrics, UnitSkipped, analyze_report
+from aid.report.reader import ReportReadError, read_workbook
+from aid.report.structure import (
+    STRUCTURE_REASONING,
+    ReportStructureError,
+    interpret_structure,
+)
+
+# 엑셀 보고서 한 개로 "읽기 → GPT 표 위치 지도 → 단위별 지표 계산"을 직접 돌려 보는 확인용 스크립트.
+# 실제 OpenAI를 호출한다. 사용법(AID 루트에서): python -m aid.scripts.try_report <xlsx 경로> [--reasoning low|medium|high]
+
+
+def print_unit(unit: UnitMetrics | UnitSkipped) -> None:
+    """단위 하나의 계산 결과(또는 진단하지 못한 이유)를 화면에 보여 준다."""
+
+    if isinstance(unit, UnitSkipped):
+        print(f"- [진단 못함] {unit.name} ({unit.level}): {unit.reason}")
+        return
+
+    print(f"- {unit.name} ({unit.level}) / {unit.prev_label} → {unit.curr_label}")
+    print(f"  기간 안내: {unit.period_note}")
+
+    for row in unit.rows:
+        print(
+            f"  {row.label}: 이전 {row.prev} / 이번 {row.curr} / 방향 {row.direction}"
+            f" / 계산값 {row.computed} / 진단 포함 {row.included}"
+        )
+
+    print(f"  안내: {list(unit.notices)}")
+    print(f"  검증: {unit.verification}")
+
+
+def main() -> None:
+    """엑셀 파일을 읽어 표 위치 지도와 단위별 지표 결과를 차례로 출력한다."""
+
+    parser = argparse.ArgumentParser(description="보고서 구조 해석을 직접 확인한다")
+    parser.add_argument("path", help="확인할 .xlsx 파일 경로")
+    parser.add_argument(
+        "--reasoning",
+        choices=["low", "medium", "high"],
+        default=STRUCTURE_REASONING,
+    )
+    args = parser.parse_args()
+
+    load_dotenv()
+    logging.basicConfig(level=logging.INFO)
+
+    with open(args.path, "rb") as file:
+        data = file.read()
+
+    try:
+        workbook = read_workbook(data)
+        print(f"== 좌표 텍스트 글자 수: {len(workbook.to_text())}")
+        report_map = interpret_structure(workbook, args.reasoning)
+    except (ReportReadError, ReportStructureError) as error:
+        print(error)
+        sys.exit(1)
+
+    print("== ReportMap")
+    print(json.dumps(dataclasses.asdict(report_map), ensure_ascii=False, indent=2))
+
+    print("== 단위별 결과")
+
+    for unit in analyze_report(report_map, workbook, date.today()):
+        print_unit(unit)
+
+
+if __name__ == "__main__":
+    main()
