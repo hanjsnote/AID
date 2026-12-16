@@ -1,9 +1,73 @@
 import pytest
 
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
-from aid.report.compose import _STYLES, format_row_values
+from aid.report.compose import (
+    _STYLES,
+    REWARD_NOTICE,
+    build_summary,
+    diagnose_units,
+    format_row_values,
+)
+from aid.report.compute import MetricRow, UnitMetrics, UnitSkipped
+from aid.report.schema import ReportMap
 
-# format_row_values가 지표별 표시 방식과 자릿수 늘리기를 맞게 하는지 확인하는 테스트 파일.
+# format_row_values의 표시 방식·자릿수 늘리기와, diagnose_units·build_summary의 진단 분리·요약 텍스트를 확인하는 테스트 파일.
+
+UP = "↑ 상승"
+DOWN = "↓ 하락"
+NONE = "미포함"
+
+
+# 테스트용 가짜 패턴 (pattern_engine_test.py의 make_pattern과 같은 모양)
+def make_pattern(pattern_id, required):
+    optional = {m: NONE for m in OPTIONAL_METRICS}
+    return {
+        "pattern_id": pattern_id,
+        "required_directions": dict(zip(REQUIRED_METRICS, required)),
+        "optional_directions": optional,
+        "selected_metric_count": 0,
+        "diagnosis": "테스트 진단",
+        "insight": "테스트 인사이트",
+        "recommended_action": "테스트 실행 업무",
+        "validation_metric": "테스트 검증 지표",
+    }
+
+
+PATTERNS = [make_pattern("T-1", [UP, UP, DOWN, DOWN, UP, DOWN])]
+MATCH_DIRECTIONS = dict(zip(REQUIRED_METRICS, [UP, UP, DOWN, DOWN, UP, DOWN]))
+NO_MATCH_DIRECTIONS = dict(zip(REQUIRED_METRICS, [DOWN] * 6))
+
+MATCH_SPEC = list(zip(REQUIRED_METRICS, ["up", "up", "down", "down", "up", "down"]))
+NO_MATCH_SPEC = [(m, "down") for m in REQUIRED_METRICS]
+
+
+# 지표 한 줄을 만드는 테스트 도우미
+def make_row(label, direction, included=True):
+    return MetricRow(label, 1.0, 2.0, direction, True, included)
+
+
+# 지표 이름·방향 목록으로 줄 묶음을 만드는 테스트 도우미
+def make_rows(spec):
+    return [make_row(label, direction) for label, direction in spec]
+
+
+# 지표 표 하나(비교 단위)를 만드는 테스트 도우미
+def make_unit(
+    name, directions, rows, prev="4/21~4/27", curr="4/28~5/4"
+):
+    return UnitMetrics(
+        name, "total", "시트", "표", prev, curr, None, tuple(rows), directions, ()
+    )
+
+
+# 진단하지 못한 단위를 만드는 테스트 도우미
+def make_skipped(name, reason):
+    return UnitSkipped(name, "media", "시트", "표", reason)
+
+
+# 표 위치 지도가 비어 있는 ReportMap을 만드는 테스트 도우미
+def make_map(report_type="performance"):
+    return ReportMap(report_type, None, (), (), (), (), ())
 
 
 # 표시 방식이 엔진 지표 11개와 정확히 같은지 확인
@@ -80,3 +144,127 @@ def test_format_none_as_dash():
 def test_format_unknown_label_raises():
     with pytest.raises(ValueError):
         format_row_values("ROAS", 1, 2, "up")
+
+
+# 진단 가능한 단위는 결과로, 진단 못한 단위는 따로 나누고 순서를 지키는지 확인
+def test_diagnose_units_splits_results():
+    matched_unit = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+    skipped_unit = make_skipped("카카오", "비교할 값이 없어요")
+    no_match_unit = make_unit("네이버", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC))
+
+    results, skipped = diagnose_units(
+        [matched_unit, skipped_unit, no_match_unit], PATTERNS
+    )
+
+    assert [r.status for r in results] == ["matched", "no_match"]
+    assert [r.metrics for r in results] == [matched_unit, no_match_unit]
+    assert results[0].pattern["pattern_id"] == "T-1"
+    assert results[1].pattern is None
+    assert skipped == [skipped_unit]
+
+
+# 필수 지표가 빠진 단위가 들어오면 ValueError인지 확인
+def test_diagnose_units_insufficient_raises():
+    directions = dict(MATCH_DIRECTIONS)
+    del directions["CPM"]
+    unit = make_unit("전체", directions, make_rows(MATCH_SPEC))
+
+    with pytest.raises(ValueError):
+        diagnose_units([unit], PATTERNS)
+
+
+# 진단·패턴표에 없음·진단 못함이 모두 있을 때 요약 텍스트 전체 형식 확인
+def test_build_summary_full():
+    results, skipped = diagnose_units(
+        [
+            make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC)),
+            make_unit("네이버", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC)),
+            make_skipped("카카오", "비교할 값이 없어요"),
+        ],
+        PATTERNS,
+    )
+
+    summary = build_summary("5월_보고서.xlsx", make_map(), results, skipped)
+
+    assert summary == (
+        "[보고서 분석 결과] 5월_보고서.xlsx\n"
+        "비교 기간: 4/21~4/27 vs 4/28~5/4\n"
+        "패턴 진단 1건\n"
+        "- 전체: 패턴 T-1 · 테스트 진단\n"
+        "  노출수 상승, 클릭수 상승, CPC 하락, 매체비 하락, CTR 상승, CPM 하락\n"
+        "패턴표에 없는 조합 1건\n"
+        "- 네이버\n"
+        "  노출수 하락, 클릭수 하락, CPC 하락, 매체비 하락, CTR 하락, CPM 하락\n"
+        "진단하지 못함 1건\n"
+        "- 카카오: 비교할 값이 없어요"
+    )
+
+
+# 단위마다 기간이 다르면 비교 기간 줄 없이 단위 줄에 기간을 붙이는지 확인
+def test_build_summary_period_per_unit():
+    results, skipped = diagnose_units(
+        [
+            make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), "4/14", "4/21"),
+            make_unit("네이버", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), "4/21", "4/28"),
+        ],
+        PATTERNS,
+    )
+
+    summary = build_summary("5월_보고서.xlsx", make_map(), results, skipped)
+
+    direction_line = "  노출수 상승, 클릭수 상승, CPC 하락, 매체비 하락, CTR 상승, CPM 하락"
+    assert summary == (
+        "[보고서 분석 결과] 5월_보고서.xlsx\n"
+        "패턴 진단 2건\n"
+        "- 전체: 패턴 T-1 · 테스트 진단 (4/14 vs 4/21)\n"
+        f"{direction_line}\n"
+        "- 네이버: 패턴 T-1 · 테스트 진단 (4/21 vs 4/28)\n"
+        f"{direction_line}"
+    )
+
+
+# included가 False인 지표는 방향 줄에서 빠지는지 확인
+def test_build_summary_skips_excluded_rows():
+    rows = make_rows(MATCH_SPEC) + [make_row("전환수", "up", included=False)]
+    results, skipped = diagnose_units(
+        [make_unit("전체", MATCH_DIRECTIONS, rows)], PATTERNS
+    )
+
+    summary = build_summary("5월_보고서.xlsx", make_map(), results, skipped)
+
+    assert summary == (
+        "[보고서 분석 결과] 5월_보고서.xlsx\n"
+        "비교 기간: 4/21~4/27 vs 4/28~5/4\n"
+        "패턴 진단 1건\n"
+        "- 전체: 패턴 T-1 · 테스트 진단\n"
+        "  노출수 상승, 클릭수 상승, CPC 하락, 매체비 하락, CTR 상승, CPM 하락"
+    )
+    assert "전환수" not in summary
+
+
+# 리워드형이면 마지막 줄에 리워드 안내가 붙는지 확인
+def test_build_summary_reward_notice():
+    results, skipped = diagnose_units(
+        [make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))], PATTERNS
+    )
+
+    summary = build_summary("5월_보고서.xlsx", make_map("reward"), results, skipped)
+
+    assert summary.split("\n")[-1] == "안내: " + REWARD_NOTICE
+
+
+# 모두 진단하지 못했으면 비교 기간 줄과 진단 구역 없이 진단 못함만 나오는지 확인
+def test_build_summary_only_skipped():
+    skipped = [
+        make_skipped("카카오", "비교할 값이 없어요"),
+        make_skipped("구글", "기간을 못 찾았어요"),
+    ]
+
+    summary = build_summary("5월_보고서.xlsx", make_map(), [], skipped)
+
+    assert summary == (
+        "[보고서 분석 결과] 5월_보고서.xlsx\n"
+        "진단하지 못함 2건\n"
+        "- 카카오: 비교할 값이 없어요\n"
+        "- 구글: 기간을 못 찾았어요"
+    )
