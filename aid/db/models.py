@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from aid.db.database import Base
 
-# 사용자, 로그인 세션, 대화 메시지, 진단 기록, 피드백 테이블 5개를 정의하는 파일
+# 사용자, 로그인 세션, 대화 메시지, 진단 기록, 피드백, 보고서 분석 테이블 6개를 정의하는 파일
 # (DB에는 패턴 ID만 저장하고, 패턴표 문구는 저장하지 않는다)
 
 def now_utc() -> datetime:
@@ -92,4 +92,18 @@ class Feedback(Base):
     )
     result: Mapped[str] = mapped_column(String(20))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+class ReportAnalysis(Base):
+    """보고서 분석 결과 (카드 전체 JSON 저장, 메시지가 지워져도 남도록 message_id는 SET NULL)"""
+
+    __tablename__ = "report_analyses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    file_name: Mapped[str] = mapped_column(String(255))
+    payload: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

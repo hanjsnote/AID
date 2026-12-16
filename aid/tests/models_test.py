@@ -79,3 +79,86 @@ def test_deleting_message_keeps_diagnosis(db_engine, db_session):
 
     kept = db_session.scalars(select(models.Diagnosis).where(models.Diagnosis.id == diagnosis_id)).one()
     assert kept.message_id is None
+
+def make_message(session, user):
+    """테스트용 assistant 메시지를 저장해서 돌려줌"""
+    message = models.Message(user_id=user.id, role="assistant", content="보고서 분석")
+    session.add(message)
+    session.commit()
+    return message
+
+# 한글과 중첩 목록이 든 payload를 저장하고 세션을 비운 뒤 다시 읽어도 같은 dict, 같은 file_name인지 확인
+def test_report_analysis_saves_payload_json(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    message = make_message(db_session, user)
+    payload = {"version": 1, "cards": [{"unitName": "전체", "diagnosisId": 1}], "skipped": []}
+    row = models.ReportAnalysis(
+        user_id=user.id, message_id=message.id, file_name="보고서.xlsx", payload=payload
+    )
+    db_session.add(row)
+    db_session.commit()
+    row_id = row.id
+    db_session.expire_all()
+
+    saved = db_session.get(models.ReportAnalysis, row_id)
+    assert saved.payload == payload
+    assert saved.file_name == "보고서.xlsx"
+
+# created_at을 안 넣고 저장하면 자동으로 값이 채워지는지 확인
+def test_report_analysis_created_at_default(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    row = models.ReportAnalysis(user_id=user.id, file_name="a.xlsx", payload={"version": 1})
+    db_session.add(row)
+    db_session.commit()
+    db_session.refresh(row)
+    assert row.created_at is not None
+
+# 연결된 메시지를 지우면 분석 행은 남고 message_id만 None이 되는지 확인
+def test_report_analysis_message_delete_sets_null(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    message = make_message(db_session, user)
+    row = models.ReportAnalysis(
+        user_id=user.id, message_id=message.id, file_name="a.xlsx", payload={"version": 1}
+    )
+    db_session.add(row)
+    db_session.commit()
+    row_id = row.id
+
+    db_session.delete(message)
+    db_session.commit()
+    db_session.expire_all()
+
+    kept = db_session.get(models.ReportAnalysis, row_id)
+    assert kept is not None
+    assert kept.message_id is None
+
+# 같은 message_id로 분석 행을 두 개 저장하면 IntegrityError가 나는지 확인
+def test_report_analysis_message_id_unique(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    message = make_message(db_session, user)
+    db_session.add(models.ReportAnalysis(
+        user_id=user.id, message_id=message.id, file_name="a.xlsx", payload={"version": 1}
+    ))
+    db_session.commit()
+    db_session.add(models.ReportAnalysis(
+        user_id=user.id, message_id=message.id, file_name="b.xlsx", payload={"version": 1}
+    ))
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+
+# 대화 내역을 지우면 그 사용자의 분석 행이 모두 message_id NULL이 되므로, 유일 제약이 NULL 여러 개를 허용하는지(같은 사용자의 message_id=None 행 2개가 모두 저장되는지) 확인
+def test_report_analysis_message_id_nullable(db_engine, db_session):
+    Base.metadata.create_all(db_engine)
+    user = make_user(db_session)
+    for name in ("a.xlsx", "b.xlsx"):
+        db_session.add(models.ReportAnalysis(
+            user_id=user.id, message_id=None, file_name=name, payload={"version": 1},
+        ))
+    db_session.commit()
+    rows = db_session.scalars(select(models.ReportAnalysis)).all()
+    assert len(rows) == 2
+    assert all(row.message_id is None for row in rows)
