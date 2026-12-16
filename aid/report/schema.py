@@ -52,6 +52,30 @@ class PairTable:
 
 
 @dataclass(frozen=True)
+class RowMetricUnit:
+    """지표가 행인 표에서 비교 단위 하나(합계 또는 매체)의 지표별 행 번호."""
+
+    name: str
+    level: Level
+    rows: dict[str, int]
+
+
+@dataclass(frozen=True)
+class RowMetricTable:
+    """행은 단위+지표, 열은 기간(전주 열·이번 주 열)인 표."""
+
+    sheet: str
+    title: str
+    role: Role
+    cost_vat: CostVat
+    prev_label: str | None
+    curr_label: str | None
+    prev_column: str
+    curr_column: str
+    units: tuple[RowMetricUnit, ...]
+
+
+@dataclass(frozen=True)
 class SeriesTable:
     """날짜별 행으로 된 표. 표 하나가 비교 단위 하나다."""
 
@@ -110,6 +134,7 @@ class ReportMap:
     item_tables: tuple[ItemTable, ...]
     notes: tuple[NoteRange, ...]
     ignored: tuple[IgnoredBlock, ...]
+    row_metric_tables: tuple[RowMetricTable, ...] = ()
 
 
 def _object(properties):
@@ -145,6 +170,12 @@ def _integer():
     """정수 스키마를 만든다."""
 
     return {"type": "integer"}
+
+
+def _nullable_integer():
+    """정수 또는 null을 받는 스키마를 만든다."""
+
+    return {"type": ["integer", "null"]}
 
 
 def _enum(values):
@@ -210,6 +241,21 @@ REPORT_MAP_SCHEMA = _object({
     "ignored": _array(_object({
         "sheet": _string(),
         "title": _string(),
+    })),
+    "row_metric_tables": _array(_object({
+        "sheet": _string(),
+        "title": _string(),
+        "role": _enum(ROLES),
+        "cost_vat": _enum(COST_VAT),
+        "prev_label": _nullable_string(),
+        "curr_label": _nullable_string(),
+        "prev_column": _string(),
+        "curr_column": _string(),
+        "units": _array(_object({
+            "name": _string(),
+            "level": _enum(LEVELS),
+            "rows": _object({metric: _nullable_integer() for metric in RAW_METRICS}),
+        })),
     })),
 })
 
@@ -329,6 +375,9 @@ def _columns(value, path):
     if not columns:
         _fail(path, "열이 지정된 지표가 하나는 있어야 해요")
 
+    if len(set(columns.values())) < len(columns):
+        _fail(path, "서로 다른 지표가 같은 칸을 가리켜요")
+
     return columns
 
 
@@ -360,6 +409,57 @@ def _pair_table(value, path):
         prev_columns=_columns(data["prev_columns"], _join(path, "prev_columns")),
         curr_columns=_columns(data["curr_columns"], _join(path, "curr_columns")),
         units=_list_at(data["units"], _join(path, "units"), _pair_unit),
+    )
+
+    if not table.units:
+        _fail(_join(path, "units"), "단위가 하나는 있어야 해요")
+
+    return table
+
+
+def _metric_rows(value, path):
+    """지표별 행 번호 객체를 검사하고, null인 지표를 뺀 dict로 바꾼다."""
+
+    data = _object_at(value, path, RAW_METRICS)
+    rows = {
+        metric: _row(data[metric], _join(path, metric))
+        for metric in RAW_METRICS
+        if data[metric] is not None
+    }
+
+    if not rows:
+        _fail(path, "행이 지정된 지표가 하나는 있어야 해요")
+
+    return rows
+
+
+def _row_metric_unit(value, path):
+    """dict를 RowMetricUnit으로 바꾼다."""
+
+    data = _object_at(value, path, _field_names(RowMetricUnit))
+
+    return RowMetricUnit(
+        name=_text(data["name"], _join(path, "name")),
+        level=_choice(data["level"], _join(path, "level"), LEVELS),
+        rows=_metric_rows(data["rows"], _join(path, "rows")),
+    )
+
+
+def _row_metric_table(value, path):
+    """dict를 RowMetricTable로 바꾼다. 비교 단위가 하나도 없으면 거절한다."""
+
+    data = _object_at(value, path, _field_names(RowMetricTable))
+
+    table = RowMetricTable(
+        sheet=_text(data["sheet"], _join(path, "sheet")),
+        title=_text(data["title"], _join(path, "title")),
+        role=_choice(data["role"], _join(path, "role"), ROLES),
+        cost_vat=_choice(data["cost_vat"], _join(path, "cost_vat"), COST_VAT),
+        prev_label=_optional_text(data["prev_label"], _join(path, "prev_label")),
+        curr_label=_optional_text(data["curr_label"], _join(path, "curr_label")),
+        prev_column=_column(data["prev_column"], _join(path, "prev_column")),
+        curr_column=_column(data["curr_column"], _join(path, "curr_column")),
+        units=_list_at(data["units"], _join(path, "units"), _row_metric_unit),
     )
 
     if not table.units:
@@ -441,12 +541,52 @@ def _ignored_block(value, path):
     )
 
 
+def _check_pair_cells(table, path):
+    """두 기간 표의 단위마다 전주와 이번 주가 같은 칸을 가리키지 않는지 확인한다."""
+
+    for index, unit in enumerate(table.units):
+        unit_path = f"{path}.units[{index}]"
+        prev_cells = {
+            metric: (column, unit.prev_row)
+            for metric, column in table.prev_columns.items()
+        }
+        curr_cells = {
+            metric: (column, unit.curr_row)
+            for metric, column in table.curr_columns.items()
+        }
+
+        for metric, cell in prev_cells.items():
+            if curr_cells.get(metric) == cell:
+                _fail(unit_path, "두 기간이 같은 칸을 가리켜요")
+
+
+def _check_row_metric_cells(table, path):
+    """지표가 행인 표에서 같은 칸을 두 번 가리키는 매핑이 없는지 확인한다."""
+
+    if table.prev_column == table.curr_column:
+        _fail(path, "두 기간이 같은 칸을 가리켜요")
+
+    for index, unit in enumerate(table.units):
+        if len(set(unit.rows.values())) < len(unit.rows):
+            _fail(f"{path}.units[{index}]", "서로 다른 지표가 같은 칸을 가리켜요")
+
+
+def _check_distinct_cells(report):
+    """모든 형식 검사를 통과한 뒤, 표마다 같은 칸을 가리키는 매핑을 거절한다."""
+
+    for index, table in enumerate(report.pair_tables):
+        _check_pair_cells(table, f"pair_tables[{index}]")
+
+    for index, table in enumerate(report.row_metric_tables):
+        _check_row_metric_cells(table, f"row_metric_tables[{index}]")
+
+
 def parse_report_map(data: object) -> ReportMap:
     """LLM이 돌려준 dict의 형식을 검사하고 ReportMap으로 바꾼다. 틀리면 ValueError."""
 
     data = _object_at(data, "", _field_names(ReportMap))
 
-    return ReportMap(
+    report = ReportMap(
         report_type=_choice(data["report_type"], "report_type", REPORT_TYPES),
         report_title=_optional_text(data["report_title"], "report_title"),
         pair_tables=_list_at(data["pair_tables"], "pair_tables", _pair_table),
@@ -456,4 +596,10 @@ def parse_report_map(data: object) -> ReportMap:
         item_tables=_list_at(data["item_tables"], "item_tables", _item_table),
         notes=_list_at(data["notes"], "notes", _note_range),
         ignored=_list_at(data["ignored"], "ignored", _ignored_block),
+        row_metric_tables=_list_at(
+            data["row_metric_tables"], "row_metric_tables", _row_metric_table
+        ),
     )
+    _check_distinct_cells(report)
+
+    return report

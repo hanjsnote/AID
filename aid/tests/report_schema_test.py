@@ -17,6 +17,8 @@ from aid.report.schema import (
     PairTable,
     PairUnit,
     ReportMap,
+    RowMetricTable,
+    RowMetricUnit,
     SeriesTable,
     parse_report_map,
 )
@@ -87,6 +89,25 @@ def make_valid_map():
             }
         ],
         "ignored": [{"sheet": "설정", "title": "내부 메모"}],
+        "row_metric_tables": [
+            {
+                "sheet": "지표형",
+                "title": "매체별 지표 비교",
+                "role": "check",
+                "cost_vat": "unknown",
+                "prev_label": "전주",
+                "curr_label": "이번 주",
+                "prev_column": "C",
+                "curr_column": "D",
+                "units": [
+                    {
+                        "name": "매체A",
+                        "level": "media",
+                        "rows": make_columns(impressions=5, clicks=6, cost=7),
+                    }
+                ],
+            }
+        ],
     }
 
 
@@ -268,6 +289,128 @@ def test_parse_report_map_blank_name():
     data["pair_tables"][0]["units"][0]["name"] = "  "
 
     assert_rejected(data)
+
+
+# 지표가 행인 표를 dataclass로 바꾸고 null 지표는 rows에서 빠지는지 확인
+def test_parse_report_map_row_metric_table():
+    table = parse_report_map(make_valid_map()).row_metric_tables[0]
+
+    assert table == RowMetricTable(
+        sheet="지표형",
+        title="매체별 지표 비교",
+        role="check",
+        cost_vat="unknown",
+        prev_label="전주",
+        curr_label="이번 주",
+        prev_column="C",
+        curr_column="D",
+        units=(
+            RowMetricUnit(
+                name="매체A",
+                level="media",
+                rows={"impressions": 5, "clicks": 6, "cost": 7},
+            ),
+        ),
+    )
+    assert isinstance(table.units, tuple)
+    assert "conversions" not in table.units[0].rows
+
+
+# 지표가 행인 표에 단위가 없으면 거절하는지 확인
+def test_parse_report_map_row_metric_empty_units():
+    data = make_valid_map()
+    data["row_metric_tables"][0]["units"] = []
+
+    assert_rejected(data)
+
+
+# 단위의 지표 행이 전부 null이면 거절하는지 확인
+def test_parse_report_map_row_metric_no_rows():
+    data = make_valid_map()
+    data["row_metric_tables"][0]["units"][0]["rows"] = make_columns()
+
+    assert_rejected(data)
+
+
+# 지표 행 번호가 1 이상 정수가 아니면 거절하는지 확인
+def test_parse_report_map_row_metric_invalid_row_value():
+    for row in (0, True, "5"):
+        data = make_valid_map()
+        data["row_metric_tables"][0]["units"][0]["rows"]["impressions"] = row
+        assert "row_metric_tables[0].units[0].rows.impressions" in assert_rejected(
+            data
+        )
+
+
+# 두 기간 열이 같으면 거절하는지 확인
+def test_parse_report_map_row_metric_same_column():
+    data = make_valid_map()
+    data["row_metric_tables"][0]["prev_column"] = "C"
+    data["row_metric_tables"][0]["curr_column"] = "C"
+
+    assert "두 기간이 같은 칸" in assert_rejected(data)
+
+
+# 서로 다른 지표가 같은 행이면 거절하는지 확인
+def test_parse_report_map_row_metric_duplicate_row():
+    data = make_valid_map()
+    data["row_metric_tables"][0]["units"][0]["rows"] = make_columns(
+        impressions=5, clicks=5
+    )
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
+# 지표가 행인 표를 두 기간 표로 잘못 넣은 매핑을 거절하는지 확인
+def test_parse_report_map_pair_duplicate_column():
+    data = make_valid_map()
+    data["pair_tables"][0]["prev_columns"] = make_columns(
+        impressions="C", clicks="C", cost="C"
+    )
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
+# 일별 표에서 두 지표가 같은 열이면 거절하는지 확인
+def test_parse_report_map_series_duplicate_column():
+    data = make_valid_map()
+    data["series_tables"][0]["columns"] = make_columns(impressions="D", clicks="D")
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
+# 항목 표에서 두 지표가 같은 열이면 거절하는지 확인
+def test_parse_report_map_item_duplicate_column():
+    data = make_valid_map()
+    data["item_tables"][0]["columns"] = make_columns(impressions="G", clicks="G")
+
+    assert "서로 다른 지표가 같은 칸" in assert_rejected(data)
+
+
+# 두 기간이 같은 칸을 가리키면 거절하는지 확인
+def test_parse_report_map_pair_same_cell():
+    data = make_valid_map()
+    table = data["pair_tables"][0]
+    table["units"][0]["curr_row"] = table["units"][0]["prev_row"]
+    table["curr_columns"] = dict(table["prev_columns"])
+
+    assert "두 기간이 같은 칸" in assert_rejected(data)
+
+
+# 같은 행에 전주 열·이번 주 열이 있는 표는 정상인지 확인
+def test_parse_report_map_pair_side_by_side_ok():
+    data = make_valid_map()
+    table = data["pair_tables"][0]
+    table["prev_columns"] = make_columns(impressions="C", clicks="D")
+    table["curr_columns"] = make_columns(impressions="E", clicks="F")
+    for unit in table["units"]:
+        unit["curr_row"] = unit["prev_row"]
+
+    parsed = parse_report_map(data).pair_tables[0]
+
+    assert parsed.prev_columns == {"impressions": "C", "clicks": "D"}
+    assert parsed.curr_columns == {"impressions": "E", "clicks": "F"}
+    assert parsed.units[0].prev_row == parsed.units[0].curr_row == 5
 
 
 def assert_fields_match(schema, cls):
