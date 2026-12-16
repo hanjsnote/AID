@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from openai import OpenAIError
 from sqlalchemy import select
 
-from aid.db.models import Diagnosis, Message, User
+from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.messages.router import build_history
 from aid.reply import DiagnosisResult, ReplyResult
@@ -492,3 +492,110 @@ def test_post_message_response_has_null_report(logged_in_client):
     body = response.json()
     assert body["userMessage"]["report"] is None
     assert body["assistantMessage"]["report"] is None
+
+
+def add_report_message(db_session, user):
+    """실제 업로드가 만드는 모양의 보고서 메시지(질문+답변+진단 2개+분석 결과)를 저장하고 (진단1, 진단2, 답변)을 돌려줌"""
+    add_messages(db_session, user, ["📎 report.xlsx"])
+    [answer] = add_messages(db_session, user, ["보고서 요약"], role="assistant")
+    diagnoses = [
+        Diagnosis(
+            user_id=user.id,
+            message_id=answer.id,
+            pattern_id="T-0001",
+            directions={},
+            source="report",
+        )
+        for _ in range(2)
+    ]
+    db_session.add_all(diagnoses)
+    db_session.commit()
+    db_session.add(
+        ReportAnalysis(
+            user_id=user.id,
+            message_id=answer.id,
+            file_name="report.xlsx",
+            payload={
+                "version": 1,
+                "cards": [
+                    {"diagnosisId": diagnoses[0].id},
+                    {"diagnosisId": diagnoses[1].id},
+                    {"diagnosisId": None},
+                ],
+            },
+        )
+    )
+    db_session.commit()
+    return diagnoses[0], diagnoses[1], answer
+
+
+# 진단이 여러 개인 보고서 메시지가 한 번만 나오는지 확인
+def test_get_messages_report_message_appears_once(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_report_message(db_session, tester)
+
+    body = logged_in_client.get(URL).json()
+
+    assert [m["role"] for m in body] == ["user", "assistant"]
+    assert len({m["id"] for m in body}) == 2
+
+
+# 보고서 메시지에 report가 붙고 diagnosis는 null인지 확인
+def test_get_messages_report_message_has_report(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_report_message(db_session, tester)
+
+    user_message, assistant = logged_in_client.get(URL).json()
+
+    assert assistant["diagnosis"] is None
+    assert [card["recorded"] for card in assistant["report"]["cards"]] == [False, False, False]
+    assert user_message["report"] is None
+
+
+# 실행 목록에 추가한 카드만 recorded가 true인지 확인
+def test_get_messages_report_card_recorded_after_record(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    first, _, _ = add_report_message(db_session, tester)
+
+    recorded = logged_in_client.post(f"/api/diagnoses/{first.id}/record")
+    assert recorded.status_code == 204
+
+    assistant = logged_in_client.get(URL).json()[1]
+    assert [card["recorded"] for card in assistant["report"]["cards"]] == [True, False, False]
+
+
+# 채팅 진단은 기존대로 나오고 보고서 답변의 diagnosis는 null인지 확인
+def test_get_messages_chat_diagnosis_kept_with_report(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_messages(db_session, tester, ["지표 질문"])
+    chat_answer = add_messages(db_session, tester, ["진단 답변"], role="assistant")[0]
+    chat_diagnosis = add_diagnosis(db_session, chat_answer)
+    add_report_message(db_session, tester)
+
+    body = logged_in_client.get(URL).json()
+
+    assert len(body) == 4
+    assert body[1]["diagnosis"] == {"id": chat_diagnosis.id, "recorded": False}
+    assert body[1]["report"] is None
+    assert body[3]["diagnosis"] is None
+    assert body[3]["report"] is not None
+
+
+# 다른 사용자의 보고서 메시지는 내 목록에 나오지 않는지 확인
+def test_get_messages_hides_other_users_report(logged_in_client, create_user, db_session):
+    other = create_user("other", "test1234")
+    add_report_message(db_session, other)
+
+    assert logged_in_client.get(URL).json() == []
+
+
+# GET 뒤에도 DB의 payload 카드에는 recorded 키가 없는지 확인
+def test_get_messages_keeps_stored_payload(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_report_message(db_session, tester)
+
+    logged_in_client.get(URL)
+
+    db_session.expire_all()
+    saved = db_session.scalar(select(ReportAnalysis))
+    assert all("recorded" not in card for card in saved.payload["cards"])
