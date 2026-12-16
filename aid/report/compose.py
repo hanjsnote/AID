@@ -12,9 +12,13 @@ from aid.report.schema import ReportMap
 # 또한 단위마다 패턴엔진으로 진단해 결과를 나누고,
 # GPT 기억용 짧은 요약 텍스트(단위·패턴 ID·진단 유형·지표 방향)를 만들고,
 # 화면에 보여 주고 저장할 카드 JSON(payload)을 조립한다.
+# 매칭된 매체 카드가 있으면 전체 카드는 참고용이라 실행 목록에 추가할 수 없다(recordable_flags).
 
 # 리워드형 보고서 요약·카드에 붙이는 안내 문구
 REWARD_NOTICE = "지표에 따른 분석 결과이며, 리워드 요소는 반영하지 않았습니다."
+
+# 참고용 전체 카드에 붙이는 안내 문구
+REFERENCE_NOTICE = "매체별 값을 합산한 참고용 진단이라 실행 목록에 추가할 수 없어요. 효과 확인은 매체 카드에서 해 주세요."
 
 # 값이 없을 때 보여 줄 글자
 NO_VALUE = "-"
@@ -191,16 +195,33 @@ def build_summary(
     return "\n".join(lines)
 
 
+def recordable_flags(results: Sequence[UnitResult]) -> list[bool]:
+    """결과마다 실행 목록(진단 기록)에 추가할 수 있는지를 같은 순서·길이로 돌려준다.
+
+    매칭된 매체 단위가 하나라도 있으면 전체 카드는 매체 값을 합산한 참고용이라 False.
+    패턴이 없는 결과도 False. 그 밖의 매칭 결과는 True.
+    """
+
+    has_media_match = any(
+        r.status == "matched" and r.metrics.level == "media" for r in results
+    )
+
+    return [
+        r.status == "matched" and not (r.metrics.level == "total" and has_media_match)
+        for r in results
+    ]
+
+
 def _check_diagnosis_ids(
     results: Sequence[UnitResult], diagnosis_ids: Sequence[int | None]
 ) -> None:
-    """진단 번호 목록이 결과와 맞는지 검사한다 (개수, matched는 정수, no_match는 None)."""
+    """진단 번호 목록이 결과와 맞는지 검사한다 (개수, 추가 가능한 카드는 정수, 아닌 카드는 None)."""
 
     if len(diagnosis_ids) != len(results):
         raise ValueError("진단 번호 개수가 결과 개수와 달라요")
 
-    for result, diagnosis_id in zip(results, diagnosis_ids):
-        if result.status == "matched":
+    for flag, diagnosis_id in zip(recordable_flags(results), diagnosis_ids):
+        if flag:
             ok = isinstance(diagnosis_id, int) and not isinstance(diagnosis_id, bool)
         else:
             ok = diagnosis_id is None
@@ -226,12 +247,16 @@ def _evidence_text(metrics: UnitMetrics) -> str:
     return f"근거: {source}"
 
 
-def _build_card(result: UnitResult, diagnosis_id: int | None) -> dict:
-    """진단 결과 한 건을 화면에 보여 줄 카드 dict로 만든다."""
+def _build_card(result: UnitResult, diagnosis_id: int | None, recordable: bool) -> dict:
+    """진단 결과 한 건을 화면에 보여 줄 카드 dict로 만든다. 참고용 카드에는 안내 문구를 맨 끝에 붙인다."""
 
     metrics = result.metrics
     pattern = result.pattern
     matched = result.status == "matched"
+
+    notices = list(metrics.notices)
+    if matched and not recordable:
+        notices.append(REFERENCE_NOTICE)
 
     rows = []
     for row in metrics.rows:
@@ -256,6 +281,7 @@ def _build_card(result: UnitResult, diagnosis_id: int | None) -> dict:
         "unitName": metrics.name,
         "level": metrics.level,
         "diagnosisId": diagnosis_id,
+        "recordable": recordable,
         "patternId": pattern["pattern_id"] if matched else None,
         "pattern": (
             {
@@ -272,7 +298,7 @@ def _build_card(result: UnitResult, diagnosis_id: int | None) -> dict:
         "currLabel": metrics.curr_label,
         "periodNote": metrics.period_note,
         "rows": rows,
-        "notices": list(metrics.notices),
+        "notices": notices,
         "evidence": {
             "text": _evidence_text(metrics),
             "verification": metrics.verification,
@@ -290,12 +316,14 @@ def build_payload(
     """보고서 분석 결과 카드 전체 JSON(payload)을 만든다.
 
     진단 번호는 결과와 같은 순서로 짝지은 뒤, "total" 단위 카드를 맨 앞으로 옮긴다.
+    매칭된 매체가 있으면 전체 카드는 참고용이라 번호가 None이고 recordable이 False다.
     번호 목록이 결과와 맞지 않으면 ValueError.
     """
 
     _check_diagnosis_ids(results, diagnosis_ids)
 
-    cards = [_build_card(r, i) for r, i in zip(results, diagnosis_ids)]
+    flags = recordable_flags(results)
+    cards = [_build_card(r, i, f) for r, i, f in zip(results, diagnosis_ids, flags)]
     # 정렬은 순서를 지키므로 total이 아닌 카드끼리는 원래 순서가 유지된다
     cards.sort(key=lambda card: card["level"] != "total")
 

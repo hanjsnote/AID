@@ -6,12 +6,14 @@ from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report.compose import (
     _STYLES,
+    REFERENCE_NOTICE,
     REWARD_NOTICE,
     UnitResult,
     build_payload,
     build_summary,
     diagnose_units,
     format_row_values,
+    recordable_flags,
 )
 from aid.report.compute import MetricRow, UnitMetrics, UnitSkipped
 from aid.report.schema import ReportMap
@@ -301,7 +303,7 @@ def make_result(unit, matched=True):
     return UnitResult(unit, "no_match", None)
 
 
-# 매칭된 단위가 패턴 문구·진단 번호·표시 문자열을 담은 카드가 되는지 확인
+# 매칭된 단위가 패턴 문구·진단 번호·추가 가능 표시·표시 문자열을 담은 카드가 되는지 확인
 def test_build_payload_matched_card():
     rows = [
         MetricRow("CTR", 0.001885, 0.002110, "up", True, True)
@@ -317,6 +319,8 @@ def test_build_payload_matched_card():
 
     assert card["kind"] == "diagnosed"
     assert card["diagnosisId"] == 7
+    assert card["recordable"] is True
+    assert REFERENCE_NOTICE not in card["notices"]
     assert card["patternId"] == "T-1"
     assert card["pattern"] == {
         "diagnosisType": "테스트 진단",
@@ -345,18 +349,20 @@ def test_build_payload_no_match_card():
     assert card["message"] == NO_MATCH_MESSAGE
 
 
-# 전체 카드가 맨 앞으로 오고 진단 번호는 원래 단위를 따라가는지 확인
+# 전체 카드가 맨 앞으로 오고(참고용이라 번호 없음) 매체 카드 번호는 원래 단위를 따라가는지 확인
 def test_build_payload_total_first():
     media = make_unit("매체A", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="media")
     total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
 
     payload = build_payload(
-        "a.xlsx", make_map(), [make_result(media), make_result(total)], [], [1, 2]
+        "a.xlsx", make_map(), [make_result(media), make_result(total)], [], [1, None]
     )
     cards = payload["cards"]
 
-    assert (cards[0]["unitName"], cards[0]["diagnosisId"]) == ("전체", 2)
+    assert (cards[0]["unitName"], cards[0]["diagnosisId"]) == ("전체", None)
     assert (cards[1]["unitName"], cards[1]["diagnosisId"]) == ("매체A", 1)
+    assert cards[0]["recordable"] is False
+    assert cards[1]["recordable"] is True
 
 
 # 근거 문장이 검증 결과와 합산 단위(빈 시트)에 맞게 만들어지는지 확인
@@ -410,7 +416,7 @@ def test_build_payload_report_fields():
     ]
 
 
-# 단위마다 기간이 다르면 최상위 period가 None인지 확인
+# 단위마다 기간이 다르면 최상위 period가 None인지 확인 (전체는 참고용이라 번호 None)
 def test_build_payload_period_none_when_differ():
     first = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
     second = make_unit(
@@ -419,7 +425,7 @@ def test_build_payload_period_none_when_differ():
     )
 
     payload = build_payload(
-        "a.xlsx", make_map(), [make_result(first), make_result(second)], [], [1, 2]
+        "a.xlsx", make_map(), [make_result(first), make_result(second)], [], [None, 2]
     )
 
     assert payload["period"] is None
@@ -444,6 +450,71 @@ def test_build_payload_ids_status_mismatch_raises():
     with pytest.raises(ValueError):
         build_payload(
             "a.xlsx", make_map(), [make_result(no_match, matched=False)], [], [3]
+        )
+
+
+# 전체 카드와 매체 단위 하나를 matched로 만드는 테스트 도우미 (참고용 카드 테스트용)
+def make_total_and_media_results():
+    total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
+    media = make_unit("매체A", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="media")
+    return [make_result(total), make_result(media)]
+
+
+# 매칭된 매체가 있으면 전체는 참고용이고 패턴 없는 매체는 추가 불가인지 확인
+def test_recordable_flags_total_reference_with_media():
+    total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
+    media_a = make_unit("매체A", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="media")
+    media_b = make_unit("매체B", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC), level="media")
+
+    flags = recordable_flags(
+        [make_result(total), make_result(media_a), make_result(media_b, matched=False)]
+    )
+
+    assert flags == [False, True, False]
+
+
+# 매체 없이 전체만 있으면 전체를 추가할 수 있는지 확인
+def test_recordable_flags_total_only():
+    total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
+
+    assert recordable_flags([make_result(total)]) == [True]
+
+
+# 매체가 모두 패턴표에 없는 조합이면 전체를 추가할 수 있는지 확인
+def test_recordable_flags_total_with_no_match_media():
+    total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
+    media = make_unit("매체A", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC), level="media")
+
+    flags = recordable_flags([make_result(total), make_result(media, matched=False)])
+
+    assert flags == [True, False]
+
+
+# 참고용 전체 카드는 번호 없이 원문과 안내 문구를 담는지 확인
+def test_build_payload_reference_total_card():
+    payload = build_payload(
+        "a.xlsx", make_map(), make_total_and_media_results(), [], [None, 5]
+    )
+    total_card, media_card = payload["cards"]
+
+    assert total_card["unitName"] == "전체"
+    assert total_card["diagnosisId"] is None
+    assert total_card["recordable"] is False
+    assert total_card["kind"] == "diagnosed"
+    assert total_card["pattern"] is not None
+    assert total_card["notices"][-1] == REFERENCE_NOTICE
+
+    assert media_card["unitName"] == "매체A"
+    assert media_card["diagnosisId"] == 5
+    assert media_card["recordable"] is True
+    assert REFERENCE_NOTICE not in media_card["notices"]
+
+
+# 참고용 전체 카드에 진단 번호를 주면 ValueError인지 확인
+def test_build_payload_reference_total_with_id_raises():
+    with pytest.raises(ValueError):
+        build_payload(
+            "a.xlsx", make_map(), make_total_and_media_results(), [], [4, 5]
         )
 
 
