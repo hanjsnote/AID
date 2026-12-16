@@ -1,9 +1,14 @@
+import json
+
 import pytest
 
+from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report.compose import (
     _STYLES,
     REWARD_NOTICE,
+    UnitResult,
+    build_payload,
     build_summary,
     diagnose_units,
     format_row_values,
@@ -53,10 +58,29 @@ def make_rows(spec):
 
 # 지표 표 하나(비교 단위)를 만드는 테스트 도우미
 def make_unit(
-    name, directions, rows, prev="4/21~4/27", curr="4/28~5/4"
+    name,
+    directions,
+    rows,
+    prev="4/21~4/27",
+    curr="4/28~5/4",
+    *,
+    level="total",
+    sheet="시트",
+    table_title="표",
+    verification="none",
 ):
     return UnitMetrics(
-        name, "total", "시트", "표", prev, curr, None, tuple(rows), directions, ()
+        name,
+        level,
+        sheet,
+        table_title,
+        prev,
+        curr,
+        None,
+        tuple(rows),
+        directions,
+        (),
+        verification,
     )
 
 
@@ -268,3 +292,173 @@ def test_build_summary_only_skipped():
         "- 카카오: 비교할 값이 없어요\n"
         "- 구글: 기간을 못 찾았어요"
     )
+
+
+# 결과 한 건(UnitResult)을 만드는 테스트 도우미: matched면 가짜 패턴, 아니면 패턴 없음
+def make_result(unit, matched=True):
+    if matched:
+        return UnitResult(unit, "matched", PATTERNS[0])
+    return UnitResult(unit, "no_match", None)
+
+
+# 매칭된 단위가 패턴 문구·진단 번호·표시 문자열을 담은 카드가 되는지 확인
+def test_build_payload_matched_card():
+    rows = [
+        MetricRow("CTR", 0.001885, 0.002110, "up", True, True)
+        if row.label == "CTR"
+        else row
+        for row in make_rows(MATCH_SPEC)
+    ]
+    unit = make_unit("전체", MATCH_DIRECTIONS, rows)
+
+    payload = build_payload("a.xlsx", make_map(), [make_result(unit)], [], [7])
+    card = payload["cards"][0]
+    ctr = next(row for row in card["rows"] if row["label"] == "CTR")
+
+    assert card["kind"] == "diagnosed"
+    assert card["diagnosisId"] == 7
+    assert card["patternId"] == "T-1"
+    assert card["pattern"] == {
+        "diagnosisType": "테스트 진단",
+        "insight": "테스트 인사이트",
+        "recommendedAction": "테스트 실행 업무",
+        "validationMetric": "테스트 검증 지표",
+    }
+    assert card["message"] is None
+    assert ctr["prevText"] == "0.19%"
+    assert ctr["currText"] == "0.21%"
+
+
+# 패턴표에 없는 단위가 안내 문구만 있는 카드가 되는지 확인
+def test_build_payload_no_match_card():
+    unit = make_unit("전체", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC))
+
+    payload = build_payload(
+        "a.xlsx", make_map(), [make_result(unit, matched=False)], [], [None]
+    )
+    card = payload["cards"][0]
+
+    assert card["kind"] == "noMatch"
+    assert card["diagnosisId"] is None
+    assert card["patternId"] is None
+    assert card["pattern"] is None
+    assert card["message"] == NO_MATCH_MESSAGE
+
+
+# 전체 카드가 맨 앞으로 오고 진단 번호는 원래 단위를 따라가는지 확인
+def test_build_payload_total_first():
+    media = make_unit("매체A", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="media")
+    total = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC), level="total")
+
+    payload = build_payload(
+        "a.xlsx", make_map(), [make_result(media), make_result(total)], [], [1, 2]
+    )
+    cards = payload["cards"]
+
+    assert (cards[0]["unitName"], cards[0]["diagnosisId"]) == ("전체", 2)
+    assert (cards[1]["unitName"], cards[1]["diagnosisId"]) == ("매체A", 1)
+
+
+# 근거 문장이 검증 결과와 합산 단위(빈 시트)에 맞게 만들어지는지 확인
+def test_build_payload_evidence_text():
+    rows = make_rows(MATCH_SPEC)
+    units = [
+        make_unit("A", MATCH_DIRECTIONS, rows, sheet="Weekly", table_title="매체별", verification="match"),
+        make_unit("B", MATCH_DIRECTIONS, rows, sheet="Weekly", table_title="매체별", verification="mismatch"),
+        make_unit("C", MATCH_DIRECTIONS, rows, sheet="", table_title="매체 2개 합산", verification="none"),
+    ]
+
+    payload = build_payload(
+        "a.xlsx", make_map(), [make_result(u) for u in units], [], [1, 2, 3]
+    )
+    evidence = [card["evidence"] for card in payload["cards"]]
+
+    assert evidence[0] == {
+        "text": "근거: Weekly 시트 · 매체별 · 검증 표와 값이 같아요 ✓",
+        "verification": "match",
+    }
+    assert evidence[1] == {
+        "text": "근거: Weekly 시트 · 매체별 · 검증 표와 값이 달라요. 원본을 확인해 주세요",
+        "verification": "mismatch",
+    }
+    assert evidence[2] == {"text": "근거: 매체 2개 합산", "verification": "none"}
+
+
+# 최상위 정보(버전·파일·종류·안내·건수·기간·진단 못함 목록)가 맞는지 확인
+def test_build_payload_report_fields():
+    matched = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+    no_match = make_unit("매체A", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC), level="media")
+    skipped = make_skipped("매체B", "값이 비어 있어요")
+
+    payload = build_payload(
+        "a.xlsx",
+        make_map("reward"),
+        [make_result(matched), make_result(no_match, matched=False)],
+        [skipped],
+        [5, None],
+    )
+
+    assert payload["version"] == 1
+    assert payload["fileName"] == "a.xlsx"
+    assert payload["reportTitle"] is None
+    assert payload["reportType"] == "reward"
+    assert payload["notices"] == [REWARD_NOTICE]
+    assert payload["counts"] == {"diagnosed": 1, "noMatch": 1, "skipped": 1}
+    assert payload["period"] == "4/21~4/27 vs 4/28~5/4"
+    assert payload["skipped"] == [
+        {"unitName": "매체B", "level": "media", "reason": "값이 비어 있어요"}
+    ]
+
+
+# 단위마다 기간이 다르면 최상위 period가 None인지 확인
+def test_build_payload_period_none_when_differ():
+    first = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+    second = make_unit(
+        "매체A", MATCH_DIRECTIONS, make_rows(MATCH_SPEC),
+        prev="5/5~5/11", curr="5/12~5/18", level="media",
+    )
+
+    payload = build_payload(
+        "a.xlsx", make_map(), [make_result(first), make_result(second)], [], [1, 2]
+    )
+
+    assert payload["period"] is None
+
+
+# 진단 번호 개수가 결과 개수와 다르면 ValueError인지 확인
+def test_build_payload_ids_length_mismatch_raises():
+    unit = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+
+    with pytest.raises(ValueError):
+        build_payload("a.xlsx", make_map(), [make_result(unit)], [], [])
+
+
+# 매칭된 결과에 번호가 없거나 패턴 없음 결과에 번호가 있으면 ValueError인지 확인
+def test_build_payload_ids_status_mismatch_raises():
+    matched = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+    no_match = make_unit("전체", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC))
+
+    with pytest.raises(ValueError):
+        build_payload("a.xlsx", make_map(), [make_result(matched)], [], [None])
+
+    with pytest.raises(ValueError):
+        build_payload(
+            "a.xlsx", make_map(), [make_result(no_match, matched=False)], [], [3]
+        )
+
+
+# payload가 JSON으로 저장했다 읽어도 똑같은지(튜플 없음) 확인
+def test_build_payload_json_roundtrip():
+    matched = make_unit("전체", MATCH_DIRECTIONS, make_rows(MATCH_SPEC))
+    no_match = make_unit("매체A", NO_MATCH_DIRECTIONS, make_rows(NO_MATCH_SPEC), level="media")
+    skipped = make_skipped("매체B", "값이 비어 있어요")
+
+    payload = build_payload(
+        "a.xlsx",
+        make_map("reward"),
+        [make_result(matched), make_result(no_match, matched=False)],
+        [skipped],
+        [5, None],
+    )
+
+    assert json.loads(json.dumps(payload, ensure_ascii=False)) == payload

@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.engine.pattern_engine import diagnose
 from aid.report.compute import UnitMetrics, UnitSkipped
 from aid.report.schema import ReportMap
@@ -9,7 +10,8 @@ from aid.report.schema import ReportMap
 # 보고서 결과 카드의 원값 표에 보여 줄 숫자 문자열을 만드는 파일.
 # 지표마다 표시 방식(자릿수, 퍼센트)을 정하고, 반올림하면 같아 보이는 값은 자릿수를 늘려 구분한다.
 # 또한 단위마다 패턴엔진으로 진단해 결과를 나누고,
-# GPT 기억용 짧은 요약 텍스트(단위·패턴 ID·진단 유형·지표 방향)를 만든다.
+# GPT 기억용 짧은 요약 텍스트(단위·패턴 ID·진단 유형·지표 방향)를 만들고,
+# 화면에 보여 주고 저장할 카드 JSON(payload)을 조립한다.
 
 # 리워드형 보고서 요약·카드에 붙이는 안내 문구
 REWARD_NOTICE = "지표에 따른 분석 결과이며, 리워드 요소는 반영하지 않았습니다."
@@ -127,6 +129,17 @@ def _direction_line(metrics: UnitMetrics) -> str:
     return "  " + ", ".join(parts)
 
 
+def _common_period(results: Sequence[UnitResult]) -> tuple[str, str] | None:
+    """모든 결과의 비교 기간이 같으면 (이전 라벨, 이번 라벨)을, 다르거나 결과가 없으면 None을 돌려준다."""
+
+    periods = {(r.metrics.prev_label, r.metrics.curr_label) for r in results}
+
+    if len(periods) != 1:
+        return None
+
+    return next(iter(periods))
+
+
 def build_summary(
     file_name: str,
     report_map: ReportMap,
@@ -135,8 +148,8 @@ def build_summary(
 ) -> str:
     """GPT 기억용 요약 텍스트를 만든다 (단위·패턴 ID·진단 유형·지표 방향만, 인사이트 등은 넣지 않음)."""
 
-    periods = {(r.metrics.prev_label, r.metrics.curr_label) for r in results}
-    same_period = len(periods) == 1
+    common = _common_period(results)
+    same_period = common is not None
 
     def suffix(metrics: UnitMetrics) -> str:
         if same_period:
@@ -146,7 +159,7 @@ def build_summary(
     lines = [f"[보고서 분석 결과] {file_name}"]
 
     if same_period:
-        prev_label, curr_label = next(iter(periods))
+        prev_label, curr_label = common
         lines.append(f"비교 기간: {prev_label} vs {curr_label}")
 
     matched = [r for r in results if r.status == "matched"]
@@ -176,3 +189,133 @@ def build_summary(
         lines.append(f"안내: {REWARD_NOTICE}")
 
     return "\n".join(lines)
+
+
+def _check_diagnosis_ids(
+    results: Sequence[UnitResult], diagnosis_ids: Sequence[int | None]
+) -> None:
+    """진단 번호 목록이 결과와 맞는지 검사한다 (개수, matched는 정수, no_match는 None)."""
+
+    if len(diagnosis_ids) != len(results):
+        raise ValueError("진단 번호 개수가 결과 개수와 달라요")
+
+    for result, diagnosis_id in zip(results, diagnosis_ids):
+        if result.status == "matched":
+            ok = isinstance(diagnosis_id, int) and not isinstance(diagnosis_id, bool)
+        else:
+            ok = diagnosis_id is None
+
+        if not ok:
+            raise ValueError("진단 번호가 진단 상태와 맞지 않아요")
+
+
+def _evidence_text(metrics: UnitMetrics) -> str:
+    """카드 아래에 보여 줄 근거 문장을 출처와 검증 결과에 맞게 만든다."""
+
+    if metrics.sheet == "":
+        source = metrics.table_title
+    else:
+        source = f"{metrics.sheet} 시트 · {metrics.table_title}"
+
+    if metrics.verification == "match":
+        return f"근거: {source} · 검증 표와 값이 같아요 ✓"
+
+    if metrics.verification == "mismatch":
+        return f"근거: {source} · 검증 표와 값이 달라요. 원본을 확인해 주세요"
+
+    return f"근거: {source}"
+
+
+def _build_card(result: UnitResult, diagnosis_id: int | None) -> dict:
+    """진단 결과 한 건을 화면에 보여 줄 카드 dict로 만든다."""
+
+    metrics = result.metrics
+    pattern = result.pattern
+    matched = result.status == "matched"
+
+    rows = []
+    for row in metrics.rows:
+        prev_text, curr_text = format_row_values(
+            row.label, row.prev, row.curr, row.direction
+        )
+        rows.append(
+            {
+                "label": row.label,
+                "prev": row.prev,
+                "curr": row.curr,
+                "prevText": prev_text,
+                "currText": curr_text,
+                "direction": row.direction,
+                "computed": row.computed,
+                "included": row.included,
+            }
+        )
+
+    return {
+        "kind": "diagnosed" if matched else "noMatch",
+        "unitName": metrics.name,
+        "level": metrics.level,
+        "diagnosisId": diagnosis_id,
+        "patternId": pattern["pattern_id"] if matched else None,
+        "pattern": (
+            {
+                "diagnosisType": pattern["diagnosis"],
+                "insight": pattern["insight"],
+                "recommendedAction": pattern["recommended_action"],
+                "validationMetric": pattern["validation_metric"],
+            }
+            if matched
+            else None
+        ),
+        "message": None if matched else NO_MATCH_MESSAGE,
+        "prevLabel": metrics.prev_label,
+        "currLabel": metrics.curr_label,
+        "periodNote": metrics.period_note,
+        "rows": rows,
+        "notices": list(metrics.notices),
+        "evidence": {
+            "text": _evidence_text(metrics),
+            "verification": metrics.verification,
+        },
+    }
+
+
+def build_payload(
+    file_name: str,
+    report_map: ReportMap,
+    results: Sequence[UnitResult],
+    skipped: Sequence[UnitSkipped],
+    diagnosis_ids: Sequence[int | None],
+) -> dict:
+    """보고서 분석 결과 카드 전체 JSON(payload)을 만든다.
+
+    진단 번호는 결과와 같은 순서로 짝지은 뒤, "total" 단위 카드를 맨 앞으로 옮긴다.
+    번호 목록이 결과와 맞지 않으면 ValueError.
+    """
+
+    _check_diagnosis_ids(results, diagnosis_ids)
+
+    cards = [_build_card(r, i) for r, i in zip(results, diagnosis_ids)]
+    # 정렬은 순서를 지키므로 total이 아닌 카드끼리는 원래 순서가 유지된다
+    cards.sort(key=lambda card: card["level"] != "total")
+
+    common = _common_period(results)
+    diagnosed = sum(1 for r in results if r.status == "matched")
+
+    return {
+        "version": 1,
+        "fileName": file_name,
+        "reportTitle": report_map.report_title,
+        "reportType": report_map.report_type,
+        "period": f"{common[0]} vs {common[1]}" if common else None,
+        "notices": [REWARD_NOTICE] if report_map.report_type == "reward" else [],
+        "counts": {
+            "diagnosed": diagnosed,
+            "noMatch": len(results) - diagnosed,
+            "skipped": len(skipped),
+        },
+        "cards": cards,
+        "skipped": [
+            {"unitName": s.name, "level": s.level, "reason": s.reason} for s in skipped
+        ],
+    }
