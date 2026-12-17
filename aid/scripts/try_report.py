@@ -3,6 +3,7 @@ import dataclasses
 import json
 import logging
 import sys
+import time
 from datetime import date
 
 from dotenv import load_dotenv
@@ -106,10 +107,14 @@ def main() -> None:
     with open(args.path, "rb") as file:
         data = file.read()
 
+    start = time.perf_counter()
+
     try:
         workbook = read_workbook(data)
+        read_done = time.perf_counter()
         print(f"== 좌표 텍스트 글자 수: {len(workbook.to_text())}")
         report_map = interpret_structure(workbook, args.reasoning)
+        structure_done = time.perf_counter()
     except (ReportReadError, ReportStructureError) as error:
         print(error)
         sys.exit(1)
@@ -119,12 +124,37 @@ def main() -> None:
 
     print("== 단위별 결과")
 
-    for unit in analyze_report(report_map, workbook, date.today()):
+    units = list(analyze_report(report_map, workbook, date.today()))
+    analyze_done = time.perf_counter()
+
+    for unit in units:
         print_unit(unit)
 
+    materials_start = time.perf_counter()
     materials = collect_materials(report_map, workbook)
+    materials_done = time.perf_counter()
     print_materials(materials)
-    print_opinion_result(materials, generate_opinions(materials))
+
+    result = None
+    gpt_seconds = 0.0
+
+    if materials.has_material:
+        gpt_start = time.perf_counter()
+        result = generate_opinions(materials)
+        gpt_seconds = time.perf_counter() - gpt_start
+
+    print_opinion_result(materials, result)
+
+    print("== 걸린 시간 ==")
+    print(f"읽기: {read_done - start:.1f}초")
+    print(f"구조 해석: {structure_done - read_done:.1f}초")
+    print(f"계산·진단: {analyze_done - structure_done:.1f}초")
+    print(f"의견 재료: {materials_done - materials_start:.1f}초")
+    if materials.has_material:
+        print(f"의견 GPT: {gpt_seconds:.1f}초")
+    else:
+        print("의견 GPT: 0.0 (호출 안 함)")
+    print(f"전체: {time.perf_counter() - start:.1f}초")
 
 
 if __name__ == "__main__":
