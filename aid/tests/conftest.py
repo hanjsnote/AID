@@ -9,6 +9,7 @@ from aid.auth.rate_limit import reset_attempts
 from aid.db.database import Base, get_db
 from aid.db.models import User
 from aid.server import app
+from aid.usage.limit import reset_usage
 
 # 테스트 전체에서 쓰는 공용 준비물: SQLite 메모리 DB 엔진과 세션
 
@@ -60,9 +61,11 @@ def api_client(db_engine, db_session):
     Base.metadata.create_all(db_engine)
     app.dependency_overrides[get_db] = lambda: db_session
     reset_attempts()
+    reset_usage()
     yield TestClient(app, base_url="https://testserver")
     app.dependency_overrides.clear()
     reset_attempts()
+    reset_usage()
 
 @pytest.fixture
 def logged_in_client(api_client, create_user):

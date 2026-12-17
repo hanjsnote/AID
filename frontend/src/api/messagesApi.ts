@@ -42,6 +42,9 @@ function checkResponse(response: Response): void {
   }
 }
 
+// 서버가 보낸 사용 한도 초과 문구를 message로 가진 에러 (429)
+export class UsageLimitError extends Error {}
+
 // 내 대화 전체를 오래된 순으로 불러옴 (로그인 쿠키는 브라우저가 자동으로 보냄)
 export async function fetchMessages(): Promise<ChatMessage[]> {
   const response = await fetch('/api/messages')
@@ -60,6 +63,16 @@ export async function postMessage(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content }),
   })
+
+  // 429이고 서버가 문구(detail)를 주면 그 문구로 에러를 던짐. 아니면 아래 기존 처리로 넘어감
+  if (response.status === 429) {
+    try {
+      const body = await response.json()
+      if (typeof body?.detail === 'string') throw new UsageLimitError(body.detail)
+    } catch (error) {
+      if (error instanceof UsageLimitError) throw error
+    }
+  }
   checkResponse(response)
 
   const data: PostMessageResponse = await response.json()

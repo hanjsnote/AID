@@ -7,15 +7,21 @@ from datetime import date, datetime, timedelta, timezone
 from openai import OpenAIError
 from sqlalchemy import func, select
 
-from aid.db.models import Diagnosis, Message, ReportAnalysis
+from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.direction import UP
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report import router as report_router
 from aid.report.reader import TOO_LARGE_MESSAGE, UNREADABLE_MESSAGE
-from aid.report.router import MAX_UPLOAD_BYTES, UNSUPPORTED_FILE_MESSAGE, korea_today
+from aid.report.router import (
+    MAX_UPLOAD_BYTES,
+    TOO_MANY_CARDS_MESSAGE,
+    UNSUPPORTED_FILE_MESSAGE,
+    korea_today,
+)
 from aid.report.opinion import OpinionResult, TableOpinion
 from aid.report.schema import ItemTable, NoteRange, PairTable, PairUnit, ReportMap
 from aid.report.structure import ReportStructureError
+from aid.usage.limit import CARD_POINTS, REPORT_POINTS, spend, used_points
 
 # 보고서 업로드 API(POST /api/reports)를 확인하는 테스트.
 # GPT 구조 해석(interpret_structure)·패턴표·오늘 날짜만 가짜로 바꾸고, 엑셀 읽기·계산·진단은 실제 코드로 돌린다.
@@ -377,3 +383,104 @@ def test_post_report_without_material_skips_gpt(logged_in_client, db_session, mo
     payload = db_session.scalars(select(ReportAnalysis)).one().payload
     assert payload["aiOpinion"] == {"status": "none", "items": []}
     assert payload["managerNote"] == {"status": "none", "notes": []}
+
+
+# 사용 점수 확인용 도우미: tester의 id
+def get_tester_id(db_session):
+    return db_session.scalar(select(User.id).where(User.username == "tester"))
+
+
+# 매체별 (이전 클릭, 이번 클릭)을 받아 가짜 엑셀 bytes와 위치 지도를 만드는 도우미
+# (노출 1000→2000, 비용 10000→40000은 모두 같고 클릭만 다르다)
+def make_media_report(clicks):
+    sheet = {"A1": "매체", "B1": "노출", "C1": "클릭", "D1": "비용"}
+    units = []
+    for index, (prev_clicks, curr_clicks) in enumerate(clicks):
+        prev_row, curr_row = 2 + index * 2, 3 + index * 2
+        for row, label, impressions, click, cost in (
+            (prev_row, "이전", 1000, prev_clicks, 10000),
+            (curr_row, "이번", 2000, curr_clicks, 40000),
+        ):
+            sheet[f"A{row}"] = f"매체{index}({label})"
+            sheet[f"B{row}"] = impressions
+            sheet[f"C{row}"] = click
+            sheet[f"D{row}"] = cost
+        units.append(PairUnit(f"매체{index}", "media", prev_row, curr_row))
+
+    columns = {"impressions": "B", "clicks": "C", "cost": "D"}
+    table = PairTable("주간", "표", "main", "excluded", "이전", "이번", columns, columns, tuple(units))
+    return make_xlsx({"주간": sheet}), ReportMap("performance", "테스트 보고서", (table,), (), (), (), ())
+
+
+# 한도가 5점 남은 사용자가 올리면 GPT(구조 해석)를 부르기 전에 429이고 저장도 없는지 확인
+def test_upload_429_before_structure(logged_in_client, db_session, fake_gpt):
+    user_id = get_tester_id(db_session)
+    spend(user_id, 95)
+
+    response = upload(logged_in_client)
+
+    assert response.status_code == 429
+    assert response.json()["detail"].startswith("1시간 사용 한도를 다 썼어요.")
+    assert fake_gpt == []
+    assert counts(db_session) == (0, 0, 0)
+    assert used_points(user_id) == 95
+
+
+# 깨진 엑셀은 GPT 전에 실패하므로 점수가 차감되지 않는지 확인
+def test_upload_read_error_no_points(logged_in_client, db_session):
+    response = upload(logged_in_client, "report.xlsx", b"not excel")
+
+    assert response.status_code == 422
+    assert used_points(get_tester_id(db_session)) == 0
+
+
+# 매체 2장 + 참고용 전체 1장 = 카드 3장이면 보고서 10점 + 카드 15점 = 25점이 차감되는지 확인
+def test_upload_spends_report_and_card_points(logged_in_client, db_session):
+    response = upload(logged_in_client)
+
+    assert response.status_code == 201
+    assert used_points(get_tester_id(db_session)) == REPORT_POINTS + 3 * CARD_POINTS
+
+
+# 미리 76점을 쓰면 보고서 10점은 통과(86점)하지만 카드 15점을 더하면 101점이 되어 429이고, 저장도 의견 GPT 호출도 없는지 확인
+def test_upload_429_after_matching(logged_in_client, db_session, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "aid.report.router.generate_opinions", lambda materials: calls.append(materials)
+    )
+    user_id = get_tester_id(db_session)
+    spend(user_id, 76)
+
+    response = upload(logged_in_client)
+
+    assert response.status_code == 429
+    assert counts(db_session) == (0, 0, 0)
+    assert used_points(user_id) == 86
+    assert calls == []
+
+
+# 패턴이 안 맞는 단위(noMatch 카드)는 점수를 받지 않고, 매칭된 카드 수만큼만 차감되는지 확인
+def test_upload_no_match_card_free(logged_in_client, db_session, monkeypatch):
+    data, report_map = make_media_report([(50, 150), (50, 150), (150, 50)])
+    monkeypatch.setattr("aid.report.router.interpret_structure", lambda workbook: report_map)
+
+    response = upload(logged_in_client, data=data)
+
+    assert response.status_code == 201
+    counts_in_payload = db_session.scalars(select(ReportAnalysis)).one().payload["counts"]
+    assert counts_in_payload["noMatch"] >= 1
+    matched = counts_in_payload["diagnosed"]
+    assert used_points(get_tester_id(db_session)) == REPORT_POINTS + matched * CARD_POINTS
+
+
+# 매체 18개가 모두 오르면 카드가 19장이라 422(안내 문구)이고 저장 없이 보고서 점수 10점만 차감되는지 확인
+def test_upload_422_too_many_cards(logged_in_client, db_session, monkeypatch):
+    data, report_map = make_media_report([(50, 150)] * 18)
+    monkeypatch.setattr("aid.report.router.interpret_structure", lambda workbook: report_map)
+
+    response = upload(logged_in_client, data=data)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == TOO_MANY_CARDS_MESSAGE
+    assert counts(db_session) == (0, 0, 0)
+    assert used_points(get_tester_id(db_session)) == REPORT_POINTS

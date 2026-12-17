@@ -4,7 +4,7 @@ import type { ChatMessage } from './types/chat'
 import type { CurrentUser } from './types/auth'
 import MessageList, { type SavedScroll } from './components/MessageList'
 import ChatInput from './components/ChatInput'
-import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
+import { UsageLimitError, deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
 import { AlreadyRecordedError, recordDiagnosis } from './api/diagnosesApi'
 import {
@@ -400,6 +400,9 @@ function App() {
         setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
         setAuthStatus('loggedOut')
         errorText = '로그인이 만료됐어요. 다시 로그인한 뒤 다시 시도를 눌러 주세요.'
+      } else if (error instanceof UsageLimitError) {
+        // 사용 한도 초과는 서버 문구를 그대로 보여 줌
+        errorText = error.message
       }
 
       setMessages((prev) => [
