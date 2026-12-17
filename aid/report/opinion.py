@@ -289,3 +289,200 @@ def collect_materials(report_map: ReportMap, cells: CellValues) -> OpinionMateri
         items=tuple(item for item in items if item is not None),
         notes=tuple(note for note in notes if note is not None),
     )
+
+
+MAX_LINE_CHARS = 200
+OPINION_LINE_RANGE = (2, 3)
+SUMMARY_LINE_RANGE = (1, 3)
+
+
+def _item_line(row: ItemRow) -> str:
+    """항목 하나를 "- 이름: 키 값 · 키 값" 한 줄로 만든다."""
+
+    values = " · ".join(f"{key} {value}" for key, value in row.values.items())
+
+    return f"- {row.name}: {values}"
+
+
+def _table_block(index: int, selection: ItemSelection) -> str:
+    """항목 표 하나를 GPT에 줄 글 덩어리로 만든다."""
+
+    sort_text = "CPA(낮을수록 좋음)" if selection.sort_by == "cpa" else "CTR(높을수록 좋음)"
+    lines = [
+        f"[표 {index}] {selection.table_title} · 기간: {selection.period_label}",
+        f"정렬 기준: {sort_text}",
+        f"기준: {selection.basis}",
+        "좋은 항목:",
+        *(_item_line(row) for row in selection.top),
+    ]
+
+    if selection.bottom:
+        lines.append("나쁜 항목(가장 나쁜 것부터):")
+        lines.extend(_item_line(row) for row in selection.bottom)
+
+    return "\n".join(lines)
+
+
+def build_opinion_input(materials: OpinionMaterials) -> str:
+    """재료를 GPT에 줄 입력 글로 바꾼다. 표는 [표 0]부터, 의견 칸은 [의견 칸 0]부터 번호를 붙인다."""
+
+    blocks = [_table_block(index, item) for index, item in enumerate(materials.items)]
+    blocks.extend(
+        f"[의견 칸 {index}] {note.title}\n{note.text}"
+        for index, note in enumerate(materials.notes)
+    )
+
+    return "\n\n".join(blocks)
+
+
+def _lines_schema() -> dict:
+    """문자열 목록 스키마를 만든다."""
+
+    return {"type": "array", "items": {"type": "string"}}
+
+
+def _entry_schema(index_key: str) -> dict:
+    """{index, lines} 객체 스키마를 만든다. 모든 키가 필수이고 다른 키는 받지 않는다."""
+
+    properties = {index_key: {"type": "integer"}, "lines": _lines_schema()}
+
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+_OPINION_PROPERTIES = {
+    "opinions": {"type": "array", "items": _entry_schema("table_index")},
+    "note_summaries": {"type": "array", "items": _entry_schema("note_index")},
+}
+
+# GPT 출력 JSON 스키마(strict)
+OPINION_SCHEMA = {
+    "type": "object",
+    "properties": _OPINION_PROPERTIES,
+    "required": list(_OPINION_PROPERTIES),
+    "additionalProperties": False,
+}
+
+
+@dataclass(frozen=True)
+class TableOpinion:
+    """표 하나에 대한 참고 의견 줄들."""
+
+    table_index: int
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NoteSummary:
+    """의견 칸 하나에 대한 정리 줄들."""
+
+    note_index: int
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class OpinionResult:
+    """검사를 통과한 GPT 출력. index 오름차순."""
+
+    opinions: tuple[TableOpinion, ...]
+    note_summaries: tuple[NoteSummary, ...]
+
+
+def _check_object(value: object, keys: tuple[str, ...], path: str) -> dict:
+    """객체이고 키가 정확히 keys인지 확인한다. 아니면 ValueError."""
+
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: 객체여야 해요")
+
+    for key in keys:
+        if key not in value:
+            raise ValueError(f"{path}: {key} 키가 없어요")
+
+    for key in value:
+        if key not in keys:
+            raise ValueError(f"{path}: 모르는 키 {key}가 있어요")
+
+    return value
+
+
+def _read_lines(value: object, path: str, low: int, high: int) -> tuple[str, ...]:
+    """줄 목록을 검사하고 strip한 줄들을 돌려준다. 개수·빈 줄·길이를 확인한다."""
+
+    if not isinstance(value, list):
+        raise ValueError(f"{path}: 목록이어야 해요")
+
+    if not low <= len(value) <= high:
+        raise ValueError(f"{path}: 줄은 {low}~{high}개여야 해요")
+
+    lines = []
+
+    for position, line in enumerate(value):
+        if not isinstance(line, str):
+            raise ValueError(f"{path}[{position}]: 문자열이어야 해요")
+
+        text = line.strip()
+
+        if not text:
+            raise ValueError(f"{path}[{position}]: 빈 줄이에요")
+
+        if len(text) > MAX_LINE_CHARS:
+            raise ValueError(f"{path}[{position}]: {MAX_LINE_CHARS}자를 넘어요")
+
+        lines.append(text)
+
+    return tuple(lines)
+
+
+def _read_entries(
+    data: dict, key: str, index_key: str, count: int, line_range: tuple[int, int]
+) -> list[tuple[int, tuple[str, ...]]]:
+    """{index, lines} 목록을 검사해 index 오름차순 (index, 줄들)로 돌려준다."""
+
+    entries = data[key]
+
+    if not isinstance(entries, list):
+        raise ValueError(f"{key}: 목록이어야 해요")
+
+    found: dict[int, tuple[str, ...]] = {}
+
+    for position, entry in enumerate(entries):
+        path = f"{key}[{position}]"
+        entry = _check_object(entry, (index_key, "lines"), path)
+        index = entry[index_key]
+
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise ValueError(f"{path}.{index_key}: 정수여야 해요")
+
+        if not 0 <= index < count:
+            raise ValueError(f"{path}.{index_key}: 없는 index예요")
+
+        if index in found:
+            raise ValueError(f"{path}.{index_key}: 같은 index가 두 번 있어요")
+
+        found[index] = _read_lines(entry["lines"], f"{path}.lines", *line_range)
+
+    if len(found) != count:
+        raise ValueError(f"{key}: 빠진 index가 있어요")
+
+    return sorted(found.items())
+
+
+def parse_opinion(data: object, materials: OpinionMaterials) -> OpinionResult:
+    """GPT 출력(JSON을 읽은 값)을 검사해 OpinionResult로 만든다. 문제가 있으면 ValueError("경로: 이유")."""
+
+    root = _check_object(data, ("opinions", "note_summaries"), "result")
+    opinions = _read_entries(
+        root, "opinions", "table_index", len(materials.items), OPINION_LINE_RANGE
+    )
+    summaries = _read_entries(
+        root, "note_summaries", "note_index", len(materials.notes), SUMMARY_LINE_RANGE
+    )
+
+    return OpinionResult(
+        opinions=tuple(TableOpinion(index, lines) for index, lines in opinions),
+        note_summaries=tuple(NoteSummary(index, lines) for index, lines in summaries),
+    )

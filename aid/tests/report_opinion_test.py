@@ -1,7 +1,17 @@
+import pytest
+
 from aid.report.opinion import (
+    MAX_LINE_CHARS,
     MAX_NOTE_CHARS,
     NO_PERIOD_LABEL,
+    OPINION_SCHEMA,
+    ItemRow,
+    ItemSelection,
+    NoteText,
+    OpinionMaterials,
+    build_opinion_input,
     collect_materials,
+    parse_opinion,
     read_item_table,
     read_note,
 )
@@ -301,3 +311,170 @@ def test_collect_materials_empty():
     assert result.items == ()
     assert result.notes == ()
     assert result.has_material is False
+
+
+def make_selection(title="소재", sort_by="ctr", bottom=()):
+    """입력 글·검사 테스트용 ItemSelection을 만든다."""
+
+    row = ItemRow(
+        "봄 배너",
+        {"노출수": "52,300", "클릭수": "1,240", "CTR": "2.37%", "CPC": "410"},
+    )
+    other = ItemRow("신상 영상", {"노출수": "31,000", "클릭수": "600"})
+
+    return ItemSelection(
+        table_title=title,
+        period_label="12월 1주",
+        sort_by=sort_by,
+        top=(row, other),
+        bottom=tuple(bottom),
+        excluded_count=0,
+        basis="CTR 기준 항목 2개 전부",
+    )
+
+
+def make_materials(tables=2, notes=1):
+    """표 tables개, 의견 칸 notes개를 가진 OpinionMaterials를 만든다."""
+
+    return OpinionMaterials(
+        items=tuple(make_selection(f"표{i}") for i in range(tables)),
+        notes=tuple(NoteText(f"칸{i}", f"글{i}") for i in range(notes)),
+    )
+
+
+def valid_data():
+    """표 2개·의견 칸 1개에 맞는 올바른 출력 dict를 만든다."""
+
+    return {
+        "opinions": [
+            {"table_index": 0, "lines": ["하나", "둘"]},
+            {"table_index": 1, "lines": ["하나", "둘", "셋"]},
+        ],
+        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
+    }
+
+
+# 표 1개(항목 2개)와 의견 칸 1개를 넣으면 제목·기간·정렬 기준·기준·항목 줄 값·의견 칸 글이 형식대로 나온다
+def test_opinion_input_has_tables_and_notes():
+    materials = OpinionMaterials(
+        items=(make_selection("소재별 성과"),),
+        notes=(NoteText("담당자 의견", "예산을 집중했어요"),),
+    )
+
+    assert build_opinion_input(materials) == (
+        "[표 0] 소재별 성과 · 기간: 12월 1주\n"
+        "정렬 기준: CTR(높을수록 좋음)\n"
+        "기준: CTR 기준 항목 2개 전부\n"
+        "좋은 항목:\n"
+        "- 봄 배너: 노출수 52,300 · 클릭수 1,240 · CTR 2.37% · CPC 410\n"
+        "- 신상 영상: 노출수 31,000 · 클릭수 600\n"
+        "\n"
+        "[의견 칸 0] 담당자 의견\n"
+        "예산을 집중했어요"
+    )
+    assert build_opinion_input(OpinionMaterials((), ())) == ""
+    assert "CPA(낮을수록 좋음)" in build_opinion_input(
+        OpinionMaterials((make_selection(sort_by="cpa"),), ())
+    )
+
+
+# bottom이 있는 표에만 "나쁜 항목(가장 나쁜 것부터):" 묶음이 붙는다
+def test_opinion_input_bottom_only_when_split():
+    bad = ItemRow("나쁜 소재", {"CTR": "0.10%"})
+    materials = OpinionMaterials(
+        items=(make_selection("A", bottom=(bad,)), make_selection("B")),
+        notes=(),
+    )
+    text = build_opinion_input(materials)
+    first, second = text.split("\n\n")
+
+    assert "나쁜 항목(가장 나쁜 것부터):\n- 나쁜 소재: CTR 0.10%" in first
+    assert "나쁜 항목" not in second
+
+
+# OPINION_SCHEMA의 모든 object가 additionalProperties false이고 required가 전체 키인지 재귀로 확인
+def test_opinion_schema_is_strict():
+    objects = []
+
+    def walk(schema):
+        if schema["type"] == "object":
+            objects.append(schema)
+
+            for child in schema["properties"].values():
+                walk(child)
+
+        if "items" in schema:
+            walk(schema["items"])
+
+    walk(OPINION_SCHEMA)
+
+    assert len(objects) == 3
+    for schema in objects:
+        assert schema["additionalProperties"] is False
+        assert schema["required"] == list(schema["properties"])
+
+
+# index 역순·공백 낀 줄을 넣으면 index 오름차순, 줄은 strip되어 나온다
+def test_parse_opinion_valid():
+    data = {
+        "opinions": [
+            {"table_index": 1, "lines": ["  b1 ", "b2"]},
+            {"table_index": 0, "lines": ["a1", " a2 "]},
+        ],
+        "note_summaries": [{"note_index": 0, "lines": [" 정리 "]}],
+    }
+    result = parse_opinion(data, make_materials())
+
+    assert [o.table_index for o in result.opinions] == [0, 1]
+    assert result.opinions[0].lines == ("a1", "a2")
+    assert result.opinions[1].lines == ("b1", "b2")
+    assert result.note_summaries[0].lines == ("정리",)
+
+
+# table_index 5(표 2개)를 넣으면 "없는 index예요" ValueError
+def test_parse_opinion_rejects_unknown_index():
+    data = valid_data()
+    data["opinions"][1]["table_index"] = 5
+
+    with pytest.raises(ValueError, match=r"opinions\[1\]\.table_index: 없는 index예요"):
+        parse_opinion(data, make_materials())
+
+
+# table_index 0을 두 번 넣으면 "같은 index가 두 번 있어요" ValueError
+def test_parse_opinion_rejects_duplicate_index():
+    data = valid_data()
+    data["opinions"][1]["table_index"] = 0
+
+    with pytest.raises(ValueError, match="같은 index가 두 번 있어요"):
+        parse_opinion(data, make_materials())
+
+
+# 표 2개인데 0만 넣으면 "빠진 index가 있어요" ValueError
+def test_parse_opinion_rejects_missing_index():
+    data = valid_data()
+    data["opinions"] = data["opinions"][:1]
+
+    with pytest.raises(ValueError, match="opinions: 빠진 index가 있어요"):
+        parse_opinion(data, make_materials())
+
+
+# 의견 1줄·4줄·빈 줄·201자, 정리 0줄, 모르는 키, bool index는 각각 ValueError
+def test_parse_opinion_rejects_bad_lines():
+    def fails(change, message):
+        data = valid_data()
+        change(data)
+
+        with pytest.raises(ValueError, match=message):
+            parse_opinion(data, make_materials())
+
+    fails(lambda d: d["opinions"][0].update(lines=["하나"]), r"opinions\[0\]\.lines")
+    fails(lambda d: d["opinions"][0].update(lines=list("abcd")), r"opinions\[0\]\.lines")
+    fails(lambda d: d["opinions"][0].update(lines=["하나", "  "]), "빈 줄")
+    fails(
+        lambda d: d["opinions"][0].update(lines=["하나", "가" * (MAX_LINE_CHARS + 1)]),
+        "200자를 넘어요",
+    )
+    fails(lambda d: d["note_summaries"][0].update(lines=[]), r"note_summaries\[0\]\.lines")
+    fails(lambda d: d["opinions"][0].update(extra=1), "모르는 키")
+    fails(lambda d: d["opinions"][0].update(table_index=True), "정수여야 해요")
+    fails(lambda d: d.pop("note_summaries"), "note_summaries 키가 없어요")
