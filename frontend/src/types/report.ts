@@ -83,11 +83,11 @@ export type AiOpinion = {
     items: AiOpinionItem[]
 }
 
-// 보고서 담당자 의견 한 칸 (summary가 null이면 AI 정리 없이 원문만)
+// 보고서 담당자 의견 한 칸 (원문만 보여 준다. summary는 예전 저장분에만 있고 화면에서 쓰지 않는다)
 export type ManagerNoteEntry = {
     title: string
-    summary: string[] | null
     original: string
+    summary?: string[] | null
 }
 
 // 보고서 담당자 의견 전체

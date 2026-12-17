@@ -183,7 +183,7 @@ function AiOpinionSection({ opinion }: { opinion: AiOpinion }) {
   )
 }
 
-// ④ 보고서 담당자 의견 구역: ok·failed는 접기, 없음은 제목 + 회색 안내
+// ④ 보고서 담당자 의견 구역: 없음은 제목 + 회색 안내, 그 밖에는 접기 안에 칸별 원문만
 function ManagerNoteSection({ note }: { note: ManagerNote }) {
   if (note.status === 'none') {
     return (
@@ -193,31 +193,12 @@ function ManagerNoteSection({ note }: { note: ManagerNote }) {
       </div>
     )
   }
-  const failed = note.status === 'failed'
   return (
     <details className="report-fold">
       <summary className="report-fold-title">보고서 담당자 의견 {note.notes.length}건</summary>
-      {failed && (
-        <div className="report-footnote">AI 정리를 만들지 못해 원문을 보여 드려요</div>
-      )}
       {note.notes.map((entry, index) => (
-        <div key={index} className="report-opinion-item">
-          <div className="report-opinion-title">{entry.title}</div>
-          {failed || !entry.summary ? (
-            <div className="report-note-original">{entry.original}</div>
-          ) : (
-            <>
-              <ul className="report-opinion-lines">
-                {entry.summary.map((line, lineIndex) => (
-                  <li key={lineIndex}>{line}</li>
-                ))}
-              </ul>
-              <details className="report-note-inner">
-                <summary>원문 보기</summary>
-                <div className="report-note-original">{entry.original}</div>
-              </details>
-            </>
-          )}
+        <div key={index} className="report-note-entry">
+          <div className="report-note-original">{entry.original}</div>
         </div>
       ))}
     </details>

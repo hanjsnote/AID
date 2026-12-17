@@ -16,7 +16,6 @@ from aid.report.opinion import (
     ItemSelection,
     NoteText,
     OpinionMaterials,
-    NoteSummary,
     OpinionResult,
     TableOpinion,
     attach_opinions,
@@ -355,19 +354,18 @@ def make_materials(tables=2, notes=1):
 
 
 def valid_data():
-    """표 2개·의견 칸 1개에 맞는 올바른 출력 dict를 만든다."""
+    """표 2개에 맞는 올바른 출력 dict를 만든다."""
 
     return {
         "opinions": [
             {"table_index": 0, "lines": ["하나", "둘"]},
             {"table_index": 1, "lines": ["하나", "둘", "셋"]},
         ],
-        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
     }
 
 
-# 표 1개(항목 2개)와 의견 칸 1개를 넣으면 제목·기간·정렬 기준·기준·항목 줄 값·의견 칸 글이 형식대로 나온다
-def test_opinion_input_has_tables_and_notes():
+# 표 1개(항목 2개)와 의견 칸 1개를 넣으면 표 글만 형식대로 나오고 의견 칸 글은 들어가지 않는다
+def test_opinion_input_has_tables_only():
     materials = OpinionMaterials(
         items=(make_selection("소재별 성과"),),
         notes=(NoteText("담당자 의견", "예산을 집중했어요"),),
@@ -379,11 +377,9 @@ def test_opinion_input_has_tables_and_notes():
         "기준: CTR 기준 항목 2개 전부\n"
         "좋은 항목:\n"
         "- 봄 배너: 노출수 52,300 · 클릭수 1,240 · CTR 2.37% · CPC 410\n"
-        "- 신상 영상: 노출수 31,000 · 클릭수 600\n"
-        "\n"
-        "[의견 칸 0] 담당자 의견\n"
-        "예산을 집중했어요"
+        "- 신상 영상: 노출수 31,000 · 클릭수 600"
     )
+    assert "의견 칸" not in build_opinion_input(materials)
     assert build_opinion_input(OpinionMaterials((), ())) == ""
     assert "CPA(낮을수록 좋음)" in build_opinion_input(
         OpinionMaterials((make_selection(sort_by="cpa"),), ())
@@ -420,7 +416,7 @@ def test_opinion_schema_is_strict():
 
     walk(OPINION_SCHEMA)
 
-    assert len(objects) == 3
+    assert len(objects) == 2
     for schema in objects:
         assert schema["additionalProperties"] is False
         assert schema["required"] == list(schema["properties"])
@@ -433,14 +429,12 @@ def test_parse_opinion_valid():
             {"table_index": 1, "lines": ["  b1 ", "b2"]},
             {"table_index": 0, "lines": ["a1", " a2 "]},
         ],
-        "note_summaries": [{"note_index": 0, "lines": [" 정리 "]}],
     }
     result = parse_opinion(data, make_materials())
 
     assert [o.table_index for o in result.opinions] == [0, 1]
     assert result.opinions[0].lines == ("a1", "a2")
     assert result.opinions[1].lines == ("b1", "b2")
-    assert result.note_summaries[0].lines == ("정리",)
 
 
 # table_index 5(표 2개)를 넣으면 "없는 index예요" ValueError
@@ -470,7 +464,7 @@ def test_parse_opinion_rejects_missing_index():
         parse_opinion(data, make_materials())
 
 
-# 의견 1줄·4줄·빈 줄·201자, 정리 0줄, 모르는 키, bool index는 각각 ValueError
+# 의견 1줄·4줄·빈 줄·201자, 모르는 키, 예전 note_summaries 키, bool index는 각각 ValueError
 def test_parse_opinion_rejects_bad_lines():
     def fails(change, message):
         data = valid_data()
@@ -486,10 +480,9 @@ def test_parse_opinion_rejects_bad_lines():
         lambda d: d["opinions"][0].update(lines=["하나", "가" * (MAX_LINE_CHARS + 1)]),
         "200자를 넘어요",
     )
-    fails(lambda d: d["note_summaries"][0].update(lines=[]), r"note_summaries\[0\]\.lines")
     fails(lambda d: d["opinions"][0].update(extra=1), "모르는 키")
     fails(lambda d: d["opinions"][0].update(table_index=True), "정수여야 해요")
-    fails(lambda d: d.pop("note_summaries"), "note_summaries 키가 없어요")
+    fails(lambda d: d.update(note_summaries=[]), "모르는 키 note_summaries")
 
 
 class FakeClient:
@@ -527,15 +520,24 @@ def test_generate_opinions_skips_call_without_material(monkeypatch):
 
     result = generate_opinions(OpinionMaterials(items=(), notes=()))
 
-    assert result == OpinionResult((), ())
+    assert result == OpinionResult(())
     assert client.requests == []
 
 
-# 표 1개·의견 칸 1개에 올바른 JSON 답이 오면 OpinionResult를 돌려주고 GPT를 1번만 부르는지 확인
+# 표는 없고 의견 칸만 있으면 GPT를 한 번도 부르지 않고 빈 OpinionResult를 돌려주는지 확인
+def test_generate_opinions_skips_call_with_only_notes(monkeypatch):
+    client = install_fake(monkeypatch, [])
+
+    result = generate_opinions(make_materials(tables=0, notes=1))
+
+    assert result == OpinionResult(())
+    assert client.requests == []
+
+
+# 표 1개에 올바른 JSON 답이 오면 OpinionResult를 돌려주고 GPT를 1번만 부르는지 확인
 def test_generate_opinions_returns_result(monkeypatch):
     answer = {
         "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
-        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
     }
     client = install_fake(monkeypatch, [answer])
 
@@ -543,7 +545,6 @@ def test_generate_opinions_returns_result(monkeypatch):
 
     assert isinstance(result, OpinionResult)
     assert result.opinions[0].lines == ("하나", "둘")
-    assert result.note_summaries[0].lines == ("정리",)
     assert len(client.requests) == 1
 
 
@@ -551,7 +552,6 @@ def test_generate_opinions_returns_result(monkeypatch):
 def test_generate_opinions_request_options(monkeypatch):
     answer = {
         "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
-        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
     }
     client = install_fake(monkeypatch, [answer])
     materials = make_materials(tables=1, notes=1)
@@ -564,7 +564,7 @@ def test_generate_opinions_request_options(monkeypatch):
     assert OPINION_REASONING == "low"
     assert request["instructions"] == OPINION_PROMPT
     assert request["input"] == (
-        "아래 재료로 참고 의견과 담당자 의견 정리를 만들어.\n\n"
+        "아래 재료로 참고 의견을 만들어.\n\n"
         + build_opinion_input(materials)
     )
     assert request["text"]["format"]["type"] == "json_schema"
@@ -594,7 +594,6 @@ def test_generate_opinions_none_on_invalid_json(monkeypatch):
 def test_generate_opinions_none_on_invalid_result(monkeypatch):
     answer = {
         "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
-        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
     }
     client = install_fake(monkeypatch, [answer])
 
@@ -609,15 +608,12 @@ def make_base_payload():
 
 
 def make_ok_result():
-    """표 1개·의견 칸 1개에 맞는 OpinionResult를 만든다."""
+    """표 1개에 맞는 OpinionResult를 만든다."""
 
-    return OpinionResult(
-        opinions=(TableOpinion(0, ("의견1", "의견2")),),
-        note_summaries=(NoteSummary(0, ("정리1",)),),
-    )
+    return OpinionResult(opinions=(TableOpinion(0, ("의견1", "의견2")),))
 
 
-# 표 1·칸 1과 결과를 넣으면 aiOpinion·managerNote가 ok로 채워지고 counts.aiOpinion이 1인지 확인
+# 표 1·칸 1과 결과를 넣으면 aiOpinion·managerNote(제목·원문만)가 ok로 채워지고 counts.aiOpinion이 1인지 확인
 def test_attach_opinions_ok():
     result = attach_opinions(
         make_base_payload(), make_materials(tables=1, notes=1), make_ok_result()
@@ -636,7 +632,7 @@ def test_attach_opinions_ok():
     }
     assert result["managerNote"] == {
         "status": "ok",
-        "notes": [{"title": "칸0", "summary": ["정리1"], "original": "글0"}],
+        "notes": [{"title": "칸0", "original": "글0"}],
     }
     assert result["counts"]["aiOpinion"] == 1
     assert list(result)[-2:] == ["aiOpinion", "managerNote"]
@@ -645,7 +641,7 @@ def test_attach_opinions_ok():
 # 재료가 없고 결과가 빈 값이면 두 구역 모두 none이고 목록이 비며 counts.aiOpinion이 0인지 확인
 def test_attach_opinions_none_without_material():
     result = attach_opinions(
-        make_base_payload(), make_materials(tables=0, notes=0), OpinionResult((), ())
+        make_base_payload(), make_materials(tables=0, notes=0), OpinionResult(())
     )
 
     assert result["aiOpinion"] == {"status": "none", "items": []}
@@ -653,16 +649,26 @@ def test_attach_opinions_none_without_material():
     assert result["counts"]["aiOpinion"] == 0
 
 
-# 재료가 있는데 결과가 None이면 failed가 되고, 의견 칸은 summary None에 원문이 남는지 확인
+# 표 재료가 있는데 결과가 None이면 aiOpinion은 failed, managerNote는 ok로 원문이 그대로 남는지 확인
 def test_attach_opinions_failed_keeps_original():
     result = attach_opinions(make_base_payload(), make_materials(tables=1, notes=1), None)
 
     assert result["aiOpinion"] == {"status": "failed", "items": []}
     assert result["managerNote"] == {
-        "status": "failed",
-        "notes": [{"title": "칸0", "summary": None, "original": "글0"}],
+        "status": "ok",
+        "notes": [{"title": "칸0", "original": "글0"}],
     }
     assert result["counts"]["aiOpinion"] == 0
+
+
+# 표 없이 의견 칸만 있고 결과가 None이어도 aiOpinion은 none, managerNote는 제목·원문만 ok(summary 키 없음)인지 확인
+def test_attach_opinions_notes_without_gpt():
+    result = attach_opinions(make_base_payload(), make_materials(tables=0, notes=1), None)
+
+    assert result["aiOpinion"] == {"status": "none", "items": []}
+    assert result["managerNote"]["status"] == "ok"
+    assert result["managerNote"]["notes"] == [{"title": "칸0", "original": "글0"}]
+    assert "summary" not in result["managerNote"]["notes"][0]
 
 
 # 호출한 뒤에도 원래 payload에는 aiOpinion 키가 없고 counts가 그대로인지 확인

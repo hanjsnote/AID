@@ -298,7 +298,6 @@ def collect_materials(report_map: ReportMap, cells: CellValues) -> OpinionMateri
 
 MAX_LINE_CHARS = 200
 OPINION_LINE_RANGE = (2, 3)
-SUMMARY_LINE_RANGE = (1, 3)
 
 
 def _item_line(row: ItemRow) -> str:
@@ -329,13 +328,9 @@ def _table_block(index: int, selection: ItemSelection) -> str:
 
 
 def build_opinion_input(materials: OpinionMaterials) -> str:
-    """재료를 GPT에 줄 입력 글로 바꾼다. 표는 [표 0]부터, 의견 칸은 [의견 칸 0]부터 번호를 붙인다."""
+    """재료의 표를 GPT에 줄 입력 글로 바꾼다. 표는 [표 0]부터 번호를 붙인다. 의견 칸은 넣지 않는다."""
 
     blocks = [_table_block(index, item) for index, item in enumerate(materials.items)]
-    blocks.extend(
-        f"[의견 칸 {index}] {note.title}\n{note.text}"
-        for index, note in enumerate(materials.notes)
-    )
 
     return "\n\n".join(blocks)
 
@@ -361,7 +356,6 @@ def _entry_schema(index_key: str) -> dict:
 
 _OPINION_PROPERTIES = {
     "opinions": {"type": "array", "items": _entry_schema("table_index")},
-    "note_summaries": {"type": "array", "items": _entry_schema("note_index")},
 }
 
 # GPT 출력 JSON 스키마(strict)
@@ -382,19 +376,10 @@ class TableOpinion:
 
 
 @dataclass(frozen=True)
-class NoteSummary:
-    """의견 칸 하나에 대한 정리 줄들."""
-
-    note_index: int
-    lines: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class OpinionResult:
     """검사를 통과한 GPT 출력. index 오름차순."""
 
     opinions: tuple[TableOpinion, ...]
-    note_summaries: tuple[NoteSummary, ...]
 
 
 def _check_object(value: object, keys: tuple[str, ...], path: str) -> dict:
@@ -479,17 +464,13 @@ def _read_entries(
 def parse_opinion(data: object, materials: OpinionMaterials) -> OpinionResult:
     """GPT 출력(JSON을 읽은 값)을 검사해 OpinionResult로 만든다. 문제가 있으면 ValueError("경로: 이유")."""
 
-    root = _check_object(data, ("opinions", "note_summaries"), "result")
+    root = _check_object(data, ("opinions",), "result")
     opinions = _read_entries(
         root, "opinions", "table_index", len(materials.items), OPINION_LINE_RANGE
-    )
-    summaries = _read_entries(
-        root, "note_summaries", "note_index", len(materials.notes), SUMMARY_LINE_RANGE
     )
 
     return OpinionResult(
         opinions=tuple(TableOpinion(index, lines) for index, lines in opinions),
-        note_summaries=tuple(NoteSummary(index, lines) for index, lines in summaries),
     )
 
 
@@ -498,7 +479,7 @@ logger = logging.getLogger(__name__)
 OPINION_MODEL = "gpt-6-luna"
 OPINION_REASONING = "low"
 OPINION_PROMPT = """너는 광고 보고서를 읽고 참고 의견을 쓰는 도우미야.
-입력은 서비스가 보고서에서 골라 계산한 숫자([표 N])와 보고서 담당자가 쓴 글([의견 칸 N])이야.
+입력은 서비스가 보고서에서 골라 계산한 숫자([표 N])야.
 
 [참고 의견: opinions]
 - 입력의 [표 N]마다 하나씩 쓰고 table_index는 N이야.
@@ -510,22 +491,17 @@ OPINION_PROMPT = """너는 광고 보고서를 읽고 참고 의견을 쓰는 �
 - 기준 줄에서 제외된 항목에 대해서는 말하지 마.
 - "패턴", "진단 유형" 같은 말은 쓰지 마. 이 의견은 패턴표를 쓰지 않은 참고 의견이야.
 
-[담당자 의견 정리: note_summaries]
-- 입력의 [의견 칸 N]마다 하나씩 쓰고 note_index는 N이야.
-- lines는 1~3줄이고, 담당자가 쓴 내용만 짧게 정리해. 네 판단이나 제안을 더하지 마.
-- 숫자와 이름은 글에 적힌 그대로 옮겨.
-
 [출력]
-- 입력에 있는 index를 빠짐없이 한 번씩만 써. 입력에 [표 N]이 없으면 opinions는 빈 목록, [의견 칸 N]이 없으면 note_summaries는 빈 목록이야.
+- 입력에 있는 [표 N]의 index를 빠짐없이 한 번씩만 써.
 - 한 줄은 200자를 넘기지 마."""
 
 
 def generate_opinions(materials: OpinionMaterials) -> OpinionResult | None:
-    """재료로 GPT 참고 의견을 만든다. 재료가 없으면 GPT를 부르지 않고 빈 결과를 돌려준다.
+    """표 재료로 GPT 참고 의견을 만든다. 표가 없으면(의견 칸만 있어도) GPT를 부르지 않고 빈 결과를 돌려준다.
     호출이 실패하거나 답이 형식에 맞지 않으면 예외 대신 None을 돌려주고 다시 요청하지 않는다."""
 
-    if not materials.has_material:
-        return OpinionResult((), ())
+    if not materials.items:
+        return OpinionResult(())
 
     client = OpenAI()
 
@@ -533,7 +509,7 @@ def generate_opinions(materials: OpinionMaterials) -> OpinionResult | None:
         response = client.responses.create(
             model=OPINION_MODEL,
             instructions=OPINION_PROMPT,
-            input="아래 재료로 참고 의견과 담당자 의견 정리를 만들어.\n\n"
+            input="아래 재료로 참고 의견을 만들어.\n\n"
             + build_opinion_input(materials),
             text={
                 "format": {
@@ -562,9 +538,9 @@ def generate_opinions(materials: OpinionMaterials) -> OpinionResult | None:
 def attach_opinions(
     payload: dict, materials: OpinionMaterials, result: OpinionResult | None
 ) -> dict:
-    """보고서 payload에 AI 의견(aiOpinion)과 담당자 의견 정리(managerNote)를 붙인 새 dict를 돌려준다.
-    원래 payload는 바꾸지 않는다. 재료가 없으면 none, GPT가 실패했으면(result가 None) failed,
-    성공이면 ok다. 실패해도 담당자 의견 원문은 그대로 남긴다."""
+    """보고서 payload에 AI 의견(aiOpinion)과 담당자 의견(managerNote)을 붙인 새 dict를 돌려준다.
+    원래 payload는 바꾸지 않는다. aiOpinion은 표가 없으면 none, GPT가 실패했으면(result가 None) failed,
+    성공이면 ok다. managerNote는 GPT와 상관없이 의견 칸이 있으면 원문 그대로 ok, 없으면 none이다."""
 
     new_payload = copy.deepcopy(payload)
 
@@ -587,29 +563,13 @@ def attach_opinions(
             ],
         }
 
-    if not materials.notes:
-        manager_note = {"status": "none", "notes": []}
-    elif result is None:
-        manager_note = {
-            "status": "failed",
-            "notes": [
-                {"title": note.title, "summary": None, "original": note.text}
-                for note in materials.notes
-            ],
-        }
-    else:
-        by_note = {s.note_index: s for s in result.note_summaries}
+    if materials.notes:
         manager_note = {
             "status": "ok",
-            "notes": [
-                {
-                    "title": note.title,
-                    "summary": list(by_note[index].lines),
-                    "original": note.text,
-                }
-                for index, note in enumerate(materials.notes)
-            ],
+            "notes": [{"title": note.title, "original": note.text} for note in materials.notes],
         }
+    else:
+        manager_note = {"status": "none", "notes": []}
 
     new_payload["counts"]["aiOpinion"] = len(ai_opinion["items"])
     new_payload["aiOpinion"] = ai_opinion

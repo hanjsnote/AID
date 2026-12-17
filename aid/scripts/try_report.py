@@ -66,12 +66,12 @@ def print_materials(materials: OpinionMaterials) -> None:
 def print_opinion_result(
     materials: OpinionMaterials, result: OpinionResult | None
 ) -> None:
-    """GPT가 만든 AI 의견 결과를 보여 준다. 실패(None)나 재료 없음도 구분해 알려 준다."""
+    """GPT가 만든 표 참고 의견 결과를 보여 준다. 실패(None)나 표 재료 없음도 구분해 알려 준다."""
 
     print("== AI 의견 결과 ==")
 
-    if not materials.has_material:
-        print("재료 없음 - 호출 안 함")
+    if not materials.items:
+        print("표 재료 없음 - 호출 안 함")
         return
 
     if result is None:
@@ -81,11 +81,6 @@ def print_opinion_result(
     for opinion in result.opinions:
         print(f"- [표 {opinion.table_index}]")
         for line in opinion.lines:
-            print(f"  {line}")
-
-    for summary in result.note_summaries:
-        print(f"- [의견 칸 {summary.note_index}]")
-        for line in summary.lines:
             print(f"  {line}")
 
 
@@ -138,7 +133,7 @@ def main() -> None:
     result = None
     gpt_seconds = 0.0
 
-    if materials.has_material:
+    if materials.items:
         gpt_start = time.perf_counter()
         result = generate_opinions(materials)
         gpt_seconds = time.perf_counter() - gpt_start

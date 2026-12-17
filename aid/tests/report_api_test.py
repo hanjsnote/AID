@@ -13,7 +13,7 @@ from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report import router as report_router
 from aid.report.reader import TOO_LARGE_MESSAGE, UNREADABLE_MESSAGE
 from aid.report.router import MAX_UPLOAD_BYTES, UNSUPPORTED_FILE_MESSAGE, korea_today
-from aid.report.opinion import NoteSummary, OpinionResult, TableOpinion
+from aid.report.opinion import OpinionResult, TableOpinion
 from aid.report.schema import ItemTable, NoteRange, PairTable, PairUnit, ReportMap
 from aid.report.structure import ReportStructureError
 
@@ -329,10 +329,7 @@ def test_post_report_saves_opinions(logged_in_client, db_session, monkeypatch):
     monkeypatch.setattr(
         "aid.report.router.interpret_structure", lambda workbook: make_opinion_report_map()
     )
-    result = OpinionResult(
-        opinions=(TableOpinion(0, ("의견1", "의견2")),),
-        note_summaries=(NoteSummary(0, ("정리1",)),),
-    )
+    result = OpinionResult(opinions=(TableOpinion(0, ("의견1", "의견2")),))
     monkeypatch.setattr("aid.report.router.generate_opinions", lambda materials: result)
 
     response = upload(logged_in_client, data=make_opinion_report_bytes())
@@ -344,7 +341,8 @@ def test_post_report_saves_opinions(logged_in_client, db_session, monkeypatch):
         assert payload["aiOpinion"]["status"] == "ok"
         assert payload["aiOpinion"]["items"][0]["lines"] == ["의견1", "의견2"]
         assert payload["managerNote"]["status"] == "ok"
-        assert payload["managerNote"]["notes"][0]["summary"] == ["정리1"]
+        assert payload["managerNote"]["notes"][0]["original"]
+        assert "summary" not in payload["managerNote"]["notes"][0]
         assert payload["counts"]["aiOpinion"] == 1
 
 
@@ -361,8 +359,9 @@ def test_post_report_opinion_failure_still_saves(logged_in_client, db_session, m
     assert counts(db_session)[1] == 2
     payload = db_session.scalars(select(ReportAnalysis)).one().payload
     assert payload["aiOpinion"]["status"] == "failed"
-    assert payload["managerNote"]["status"] == "failed"
-    assert payload["managerNote"]["notes"][0]["summary"] is None
+    assert payload["managerNote"]["status"] == "ok"
+    assert payload["managerNote"]["notes"][0]["original"]
+    assert "summary" not in payload["managerNote"]["notes"][0]
 
 
 # 재료가 없는 보고서는 OpenAI를 부르지 않고(부르면 실패하는 가짜) 두 구역이 none으로 저장되는지 확인
