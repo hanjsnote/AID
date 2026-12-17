@@ -1,4 +1,5 @@
-import type { ChatMessage, MessageDiagnosis, ReportPayload } from '../types/chat'
+import type { ChatMessage, MessageDiagnosis } from '../types/chat'
+import type { ReportPayload } from '../types/report'
 import { SessionExpiredError } from './authApi'
 
 // 서버에 저장된 대화를 불러오고, 새 질문을 보내고, 대화를 지우는 API를 호출하는 파일

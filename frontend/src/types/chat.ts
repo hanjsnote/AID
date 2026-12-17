@@ -1,3 +1,5 @@
+import type { ReportPayload } from './report'
+
 // 채팅 기능에서 사용하는 데이터 타입을 정의하는 파일
 
 // 진단 답변에 연결된 진단 id와, 실행 목록에 추가했는지 여부
@@ -5,9 +7,6 @@ export type MessageDiagnosis = {
     id: number
     recorded: boolean
 }
-
-// 보고서 분석 결과 카드의 내용. 상세 카드 타입은 다음 작업에서 정함
-export type ReportPayload = Record<string, unknown>
 
 // 채팅 메시지 하나가 어떤 정보를 가져야 하는지 정의
 export type ChatMessage = {

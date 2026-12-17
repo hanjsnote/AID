@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatMessage } from '../types/chat'
+import ReportResult from './ReportResult'
 
 // 대화 목록을 보여주고, 새 메시지나 지정한 메시지로 스크롤하거나 떠날 때의 스크롤 위치를 되돌리는 컴포넌트 파일
 
@@ -85,6 +86,19 @@ function MessageList(props: MessageListProps) {
       {messages.map((message, index) => {
         const showRetry = message.isError && !message.noRetry && index === messages.length - 1
         const diagnosis = message.role === 'assistant' ? message.diagnosis : null
+
+        // 보고서 분석 답변은 말풍선 대신 결과 카드 화면으로 보여 줌
+        if (message.role === 'assistant' && message.report) {
+          return (
+            <div
+              key={message.id}
+              className="chat-message chat-message-assistant chat-message-report"
+              data-message-id={message.id}
+            >
+              <ReportResult report={message.report} onRecordClick={props.onRecordClick} />
+            </div>
+          )
+        }
 
         return (                             // ← map 안의 return (2)
           <div
