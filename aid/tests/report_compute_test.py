@@ -840,6 +840,28 @@ def test_add_total_skips_when_media_skipped():
     assert add_total(units) == units
 
 
+# 판정해 보니 진단 못하는 매체(비용 0)가 있으면 합산 전체를 만들지 않는지 확인
+def test_add_total_skipped_when_media_not_diagnosable():
+    units = [
+        make_values(
+            prev={"impressions": 1000, "clicks": 10, "cost": 5000},
+            curr={"impressions": 1200, "clicks": 20, "cost": 7000},
+        ),
+        make_values(
+            name="매체B",
+            prev={"impressions": 500, "clicks": 5, "cost": 0},
+            curr={"impressions": 400, "clicks": 4, "cost": 0},
+        ),
+    ]
+
+    result = analyze_units(units)
+
+    assert len(result) == 2
+    assert all(unit.name != "전체(매체 합산)" for unit in result)
+    assert isinstance(result[0], UnitMetrics) and result[0].name == "매체A"
+    assert isinstance(result[1], UnitSkipped) and result[1].name == "매체B"
+
+
 # 일부 매체에만 있는 지표는 전체에서 빼고 안내하는지 확인
 def test_add_total_common_metrics_only():
     units = [

@@ -791,12 +791,24 @@ def verify_unit(
 def analyze_units(
     units: list[UnitValues | UnitSkipped],
 ) -> list[UnitMetrics | UnitSkipped]:
-    """전체 만들기, 지표 계산, 검증 대조를 차례로 한다. check 단위는 결과에서 뺀다."""
+    """전체 만들기, 지표 계산, 검증 대조를 차례로 한다. check 단위는 결과에서 뺀다.
+
+    판정해 보아 진단 못한 단위가 하나라도 있으면 합산 전체는 만들지 않는다
+    (그 매체 값이 빠진 채 합산하면 값이 왜곡되기 때문).
+    """
 
     checks = []
     mains = []
 
-    for unit in add_total(units):
+    candidates = [
+        unit for unit in units if isinstance(unit, UnitSkipped) or unit.role == "main"
+    ]
+    has_undiagnosable = any(
+        isinstance(result, UnitSkipped) for result in evaluate_units(candidates)
+    )
+    with_total = list(units) if has_undiagnosable else add_total(units)
+
+    for unit in with_total:
         if isinstance(unit, UnitValues) and unit.role == "check":
             checks.append(unit)
         else:

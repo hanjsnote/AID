@@ -13,6 +13,7 @@ from aid.messages.router import router as messages_router
 from aid.diagnoses.router import router as diagnoses_router
 from aid.insights.router import router as insights_router
 from aid.admin.router import router as admin_router
+from aid.report.router import router as report_router
 
 # 프론트의 요청을 받아 답장을 돌려주는 서버 파일
 
@@ -45,6 +46,7 @@ app.include_router(messages_router)
 app.include_router(diagnoses_router)
 app.include_router(insights_router)
 app.include_router(admin_router)
+app.include_router(report_router)
 
 # 빌드한 화면 파일이 있으면 "/" 주소에서 제공
 if DIST_DIR.exists():
