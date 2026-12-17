@@ -23,6 +23,13 @@ from aid.report.compute import analyze_report
 from aid.report.opinion import attach_opinions, collect_materials, generate_opinions
 from aid.report.reader import TOO_LARGE_MESSAGE, ReportReadError, read_workbook
 from aid.report.structure import ReportStructureError, interpret_structure
+from aid.usage.limit import (
+    CARD_POINTS,
+    LIMIT_POINTS,
+    REPORT_POINTS,
+    UsageLimitError,
+    spend,
+)
 
 # 엑셀 보고서를 올리면 읽기·GPT 구조 해석·계산·패턴 진단을 거쳐 결과를 저장하고 돌려주는 API 파일
 
@@ -34,6 +41,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_FILE_NAME_LENGTH = 255
 UNSUPPORTED_FILE_MESSAGE = "엑셀(.xlsx) 파일만 올릴 수 있어요"
 AI_FAILED_MESSAGE = "AI 답변 생성 실패"
+TOO_MANY_CARDS_MESSAGE = "진단이 너무 많은 보고서라 결과를 보여 줄 수 없어요"
 
 # 확장자별 읽기 함수 (나중에 PDF를 더하려면 여기에 한 줄 추가)
 READERS = {".xlsx": read_workbook}
@@ -79,6 +87,11 @@ def upload_report(
         raise HTTPException(status_code=422, detail=str(error))
 
     try:
+        spend(current_user.id, REPORT_POINTS)
+    except UsageLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error))
+
+    try:
         report_map = interpret_structure(workbook)
     except ReportStructureError as error:
         raise HTTPException(status_code=422, detail=str(error))
@@ -90,6 +103,17 @@ def upload_report(
     results, skipped = diagnose_units(units, get_patterns())
     summary = build_summary(name, report_map, results, skipped)
     flags = recordable_flags(results)
+
+    # 보여 줄 카드(매칭된 것, 참고용 전체 포함)만큼 점수를 더 뺀다
+    shown = sum(1 for result in results if result.status == "matched")
+    if REPORT_POINTS + shown * CARD_POINTS > LIMIT_POINTS:
+        raise HTTPException(status_code=422, detail=TOO_MANY_CARDS_MESSAGE)
+    if shown > 0:
+        try:
+            spend(current_user.id, shown * CARD_POINTS)
+        except UsageLimitError as error:
+            raise HTTPException(status_code=429, detail=str(error))
+
     # AI 의견도 GPT 호출이라 DB 쓰기 전에 끝낸다 (실패하면 opinion이 None이고 업로드는 계속됨)
     materials = collect_materials(report_map, workbook)
     opinion = generate_opinions(materials)
