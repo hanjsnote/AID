@@ -100,6 +100,12 @@ def build_history(
     diagnosed_ids = set(
         db.scalars(select(Diagnosis.message_id).where(Diagnosis.message_id.in_(assistant_ids)))
     )
+    # 보고서 결과 답변은 진단이 0건이어도 끝 지점
+    report_ids = set(
+        db.scalars(
+            select(ReportAnalysis.message_id).where(ReportAnalysis.message_id.in_(assistant_ids))
+        )
+    )
 
     history = []
     extraction_start = 0
@@ -111,7 +117,9 @@ def build_history(
 
         # 진단 결과 답변이면 그 진단은 끝났으므로, 추출용 기록은 그다음부터 시작
         if message.role == "assistant" and (
-            message.id in diagnosed_ids or content.startswith(NO_MATCH_MESSAGE)
+            message.id in diagnosed_ids
+            or message.id in report_ids
+            or content.startswith(NO_MATCH_MESSAGE)
         ):
             extraction_start = len(history)
 
@@ -229,7 +237,8 @@ def delete_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """내 대화 전체를 지움 (진단 기록은 남음)"""
+    """내 대화 전체와 보고서 분석 결과를 지움 (진단 기록은 남음)"""
+    db.execute(delete(ReportAnalysis).where(ReportAnalysis.user_id == current_user.id))
     db.execute(delete(Message).where(Message.user_id == current_user.id))
     db.commit()
     return Response(status_code=204)

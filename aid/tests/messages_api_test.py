@@ -494,8 +494,9 @@ def test_post_message_response_has_null_report(logged_in_client):
     assert body["assistantMessage"]["report"] is None
 
 
-def add_report_message(db_session, user):
-    """실제 업로드가 만드는 모양의 보고서 메시지(질문+답변+진단 2개+분석 결과)를 저장하고 (진단1, 진단2, 답변)을 돌려줌"""
+def add_report_message(db_session, user, diagnosis_count=2):
+    """실제 업로드가 만드는 모양의 보고서 메시지(질문+답변+진단 N개+분석 결과)를 저장하고 (진단1, 진단2, 답변)을 돌려줌
+    진단이 2개보다 적으면 그만큼만 돌려줌 (진단 0개면 빈 카드 목록)"""
     add_messages(db_session, user, ["📎 report.xlsx"])
     [answer] = add_messages(db_session, user, ["보고서 요약"], role="assistant")
     diagnoses = [
@@ -506,7 +507,7 @@ def add_report_message(db_session, user):
             directions={},
             source="report",
         )
-        for _ in range(2)
+        for _ in range(diagnosis_count)
     ]
     db_session.add_all(diagnoses)
     db_session.commit()
@@ -517,16 +518,12 @@ def add_report_message(db_session, user):
             file_name="report.xlsx",
             payload={
                 "version": 1,
-                "cards": [
-                    {"diagnosisId": diagnoses[0].id},
-                    {"diagnosisId": diagnoses[1].id},
-                    {"diagnosisId": None},
-                ],
+                "cards": [{"diagnosisId": d.id} for d in diagnoses] + [{"diagnosisId": None}],
             },
         )
     )
     db_session.commit()
-    return diagnoses[0], diagnoses[1], answer
+    return (*diagnoses, answer)
 
 
 # 진단이 여러 개인 보고서 메시지가 한 번만 나오는지 확인
@@ -599,3 +596,83 @@ def test_get_messages_keeps_stored_payload(logged_in_client, db_session):
     db_session.expire_all()
     saved = db_session.scalar(select(ReportAnalysis))
     assert all("recorded" not in card for card in saved.payload["cards"])
+
+
+# 보고서 메시지(진단 2개)가 있는 대화를 지우면 분석 행은 사라지고 진단은 message_id만 None으로 남는지 확인
+def test_delete_messages_deletes_report_analyses(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    add_report_message(db_session, tester)
+
+    assert logged_in_client.delete(URL).status_code == 204
+
+    db_session.expire_all()
+    assert db_session.scalars(select(ReportAnalysis)).all() == []
+    diagnoses = db_session.scalars(select(Diagnosis)).all()
+    assert len(diagnoses) == 2
+    assert all(d.message_id is None for d in diagnoses)
+
+
+# 다른 사용자의 보고서 분석 행은 내가 대화를 지워도 남는지 확인
+def test_delete_messages_keeps_other_users_report_analyses(
+    logged_in_client, create_user, db_session
+):
+    other = create_user("other", "test1234")
+    tester = get_user(db_session, "tester")
+    add_report_message(db_session, other)
+    add_report_message(db_session, tester)
+
+    assert logged_in_client.delete(URL).status_code == 204
+
+    db_session.expire_all()
+    remaining = db_session.scalars(select(ReportAnalysis)).all()
+    assert [row.user_id for row in remaining] == [other.id]
+
+
+# 실행 목록에 올린 보고서 진단이 대화 삭제 뒤에도 남고 messageId가 None인지 확인
+def test_delete_messages_keeps_recorded_report_diagnosis(logged_in_client, db_session):
+    tester = get_user(db_session, "tester")
+    first, _, _ = add_report_message(db_session, tester)
+    assert logged_in_client.post(f"/api/diagnoses/{first.id}/record").status_code == 204
+
+    assert logged_in_client.delete(URL).status_code == 204
+
+    items = logged_in_client.get("/api/diagnoses?feedback=pending").json()
+    assert [item["id"] for item in items] == [first.id]
+    assert items[0]["messageId"] is None
+
+
+def add_report_conversation(db_session, user, diagnosis_count):
+    """되묻기 중이던 대화 뒤에 보고서 메시지를 붙여 저장함"""
+    add_turns(db_session, user, [("user", "노출 올랐어"), ("assistant", "되묻기")])
+    add_report_message(db_session, user, diagnosis_count=diagnosis_count)
+
+
+# 진단 0건 보고서 결과도 끝 지점이라 추출용 기록이 새 질문 하나뿐인지 확인
+def test_build_history_report_without_diagnosis_is_end_point(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_report_conversation(db_session, user, 0)
+
+    _, extraction_history = build_history(db_session, user.id, "클릭 내렸어")
+
+    assert contents_of(extraction_history) == ["클릭 내렸어"]
+
+
+# 진단이 있는 보고서 결과도 끝 지점이라 추출용 기록이 새 질문 하나뿐인지 확인
+def test_build_history_report_with_diagnosis_is_end_point(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_report_conversation(db_session, user, 2)
+
+    _, extraction_history = build_history(db_session, user.id, "클릭 내렸어")
+
+    assert contents_of(extraction_history) == ["클릭 내렸어"]
+
+
+# 일반 대화 기록에는 보고서 메시지가 그대로 남는지 확인
+def test_build_history_keeps_report_in_general_history(logged_in_client, db_session):
+    user = get_user(db_session, "tester")
+    add_report_conversation(db_session, user, 0)
+
+    history, _ = build_history(db_session, user.id, "클릭 내렸어")
+
+    assert "📎 report.xlsx" in contents_of(history)
+    assert "보고서 요약" in contents_of(history)
