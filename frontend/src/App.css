@@ -1092,8 +1092,90 @@ body {
   font-size: 13px;
 }
 
+/* 건수 4칸: 가로 4등분 */
+.report-counts-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 의견 접기 상자: 안쪽 글이 넘치지 않게 함 */
+.report-fold {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 접기 머리줄: 한 줄 전체가 클릭 영역, 구역 제목과 같은 글자 모양 */
+.report-fold-title {
+  display: block;
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+/* 사파리 기본 삼각형 숨김 (바깥·안쪽 접기 공통) */
+.report-fold-title::-webkit-details-marker,
+.report-note-inner > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 열림·닫힘 표시: 닫힘 ▸ */
+.report-fold-title::before,
+.report-note-inner > summary::before {
+  content: '▸ ';
+}
+
+/* 열림·닫힘 표시: 열림 ▾ */
+.report-fold[open] > .report-fold-title::before,
+.report-note-inner[open] > summary::before {
+  content: '▾ ';
+}
+
+/* 의견 항목 하나: 아래 간격 */
+.report-opinion-item {
+  margin-bottom: 12px;
+}
+
+/* 의견 항목 제목: 굵게 */
+.report-opinion-title {
+  font-weight: 700;
+}
+
+/* 의견 줄 점 목록 */
+.report-opinion-lines {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+/* 안쪽 "원문 보기" 접기: 작은 회색 머리줄 */
+.report-note-inner {
+  margin-top: 4px;
+}
+
+.report-note-inner > summary {
+  display: block;
+  color: #888888;
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+/* 담당자 의견 원문: 줄바꿈 유지, 긴 글 줄바꿈 */
+.report-note-original {
+  margin-top: 4px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 좁은 화면: 카드 여백, 표 글자, 건수 숫자 줄임 */
 @media (max-width: 480px) {
+  .report-counts-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .report-card {
     padding: 12px;
   }

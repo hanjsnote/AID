@@ -1,4 +1,4 @@
-import type { ReportCard, ReportPayload, ReportRow } from '../types/report'
+import type { AiOpinion, ManagerNote, ReportCard, ReportPayload, ReportRow } from '../types/report'
 
 // 보고서 분석 결과를 카드 화면으로 보여 주는 컴포넌트 파일
 
@@ -146,7 +146,85 @@ function ReportCardView({
   )
 }
 
-// 보고서 분석 결과 전체: 머리, 건수 3칸, 구역별 카드 목록
+// ③ AI 참고 의견 구역: ok면 접기(제목 역할의 summary), 없음·실패는 제목 + 회색 안내
+function AiOpinionSection({ opinion }: { opinion: AiOpinion }) {
+  if (opinion.status !== 'ok') {
+    const message =
+      opinion.status === 'none'
+        ? '보고서에 참고할 소재·키워드 표가 없어 AI 참고 의견을 내지 않았어요'
+        : 'AI 참고 의견을 만들지 못했어요'
+    return (
+      <div className="report-section">
+        <div className="report-section-title">AI 참고 의견</div>
+        <div className="report-footnote">{message}</div>
+      </div>
+    )
+  }
+  return (
+    <details className="report-fold">
+      <summary className="report-fold-title">
+        AI 참고 의견 {opinion.items.length}건
+        <span className="report-badge">패턴 미적용</span>
+      </summary>
+      {opinion.items.map((item, index) => (
+        <div key={index} className="report-opinion-item">
+          <div className="report-opinion-title">
+            {item.tableTitle} · {item.periodLabel}
+          </div>
+          <ul className="report-opinion-lines">
+            {item.lines.map((line, lineIndex) => (
+              <li key={lineIndex}>{line}</li>
+            ))}
+          </ul>
+          <div className="report-evidence">근거: {item.basis}</div>
+        </div>
+      ))}
+    </details>
+  )
+}
+
+// ④ 보고서 담당자 의견 구역: ok·failed는 접기, 없음은 제목 + 회색 안내
+function ManagerNoteSection({ note }: { note: ManagerNote }) {
+  if (note.status === 'none') {
+    return (
+      <div className="report-section">
+        <div className="report-section-title">보고서 담당자 의견</div>
+        <div className="report-footnote">보고서에 담당자 의견이 없어요</div>
+      </div>
+    )
+  }
+  const failed = note.status === 'failed'
+  return (
+    <details className="report-fold">
+      <summary className="report-fold-title">보고서 담당자 의견 {note.notes.length}건</summary>
+      {failed && (
+        <div className="report-footnote">AI 정리를 만들지 못해 원문을 보여 드려요</div>
+      )}
+      {note.notes.map((entry, index) => (
+        <div key={index} className="report-opinion-item">
+          <div className="report-opinion-title">{entry.title}</div>
+          {failed || !entry.summary ? (
+            <div className="report-note-original">{entry.original}</div>
+          ) : (
+            <>
+              <ul className="report-opinion-lines">
+                {entry.summary.map((line, lineIndex) => (
+                  <li key={lineIndex}>{line}</li>
+                ))}
+              </ul>
+              <details className="report-note-inner">
+                <summary>원문 보기</summary>
+                <div className="report-note-original">{entry.original}</div>
+              </details>
+            </>
+          )}
+        </div>
+      ))}
+    </details>
+  )
+}
+
+// 보고서 분석 결과 전체: 머리, 건수 3~4칸, 구역별 카드 목록, 의견 구역
 function ReportResult({
   report,
   onRecordClick,
@@ -162,6 +240,9 @@ function ReportResult({
     { label: '관리자 문의', value: report.counts.noMatch },
     { label: '진단 못함', value: report.counts.skipped },
   ]
+  if (report.aiOpinion) {
+    counts.push({ label: 'AI 참고 의견', value: report.counts.aiOpinion ?? 0 })
+  }
 
   return (
     <div className="report-result">
@@ -175,7 +256,7 @@ function ReportResult({
         ))}
       </div>
 
-      <div className="report-counts">
+      <div className={counts.length === 4 ? 'report-counts report-counts-4' : 'report-counts'}>
         {counts.map((count) => (
           <div key={count.label} className="report-count">
             <div className="report-count-label">{count.label}</div>
@@ -226,6 +307,9 @@ function ReportResult({
           </ul>
         </div>
       )}
+
+      {report.aiOpinion && <AiOpinionSection opinion={report.aiOpinion} />}
+      {report.managerNote && <ManagerNoteSection note={report.managerNote} />}
     </div>
   )
 }
