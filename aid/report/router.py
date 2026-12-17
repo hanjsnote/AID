@@ -20,6 +20,7 @@ from aid.report.compose import (
     with_recorded,
 )
 from aid.report.compute import analyze_report
+from aid.report.opinion import attach_opinions, collect_materials, generate_opinions
 from aid.report.reader import TOO_LARGE_MESSAGE, ReportReadError, read_workbook
 from aid.report.structure import ReportStructureError, interpret_structure
 
@@ -89,6 +90,9 @@ def upload_report(
     results, skipped = diagnose_units(units, get_patterns())
     summary = build_summary(name, report_map, results, skipped)
     flags = recordable_flags(results)
+    # AI 의견도 GPT 호출이라 DB 쓰기 전에 끝낸다 (실패하면 opinion이 None이고 업로드는 계속됨)
+    materials = collect_materials(report_map, workbook)
+    opinion = generate_opinions(materials)
 
     # 여기부터 DB 쓰기 (commit은 맨 끝에 한 번)
     question = Message(user_id=current_user.id, role="user", content="📎 " + name)
@@ -116,6 +120,7 @@ def upload_report(
 
     ids = [diagnosis.id if diagnosis is not None else None for diagnosis in diagnoses]
     payload = build_payload(name, report_map, results, skipped, ids)
+    payload = attach_opinions(payload, materials, opinion)
     db.add(
         ReportAnalysis(
             user_id=current_user.id,

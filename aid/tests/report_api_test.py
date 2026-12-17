@@ -13,7 +13,8 @@ from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report import router as report_router
 from aid.report.reader import TOO_LARGE_MESSAGE, UNREADABLE_MESSAGE
 from aid.report.router import MAX_UPLOAD_BYTES, UNSUPPORTED_FILE_MESSAGE, korea_today
-from aid.report.schema import PairTable, PairUnit, ReportMap
+from aid.report.opinion import OpinionResult, TableOpinion
+from aid.report.schema import ItemTable, NoteRange, PairTable, PairUnit, ReportMap
 from aid.report.structure import ReportStructureError
 
 # 보고서 업로드 API(POST /api/reports)를 확인하는 테스트.
@@ -260,7 +261,12 @@ def test_upload_report_saves_when_nothing_diagnosed(logged_in_client, db_session
     assert response.status_code == 201
     assert counts(db_session) == (2, 0, 1)
     analysis = db_session.scalars(select(ReportAnalysis)).one()
-    assert analysis.payload["counts"] == {"diagnosed": 0, "noMatch": 0, "skipped": 2}
+    assert analysis.payload["counts"] == {
+        "diagnosed": 0,
+        "noMatch": 0,
+        "skipped": 2,
+        "aiOpinion": 0,
+    }
 
 
 # 폴더 경로가 붙은 파일 이름에서 마지막 파일 이름만 쓰는지 확인
@@ -295,3 +301,79 @@ def test_korea_today_is_utc_plus_9():
     after = (datetime.now(timezone.utc) + timedelta(hours=9)).date()
 
     assert before <= result <= after
+
+
+# 항목 표 1개·의견 칸 1개를 가리키는 가짜 표 위치 지도 (엑셀의 "소재"·"의견" 시트를 가리킴)
+def make_opinion_report_map():
+    base = make_report_map()
+    item = ItemTable("소재", "소재별 성과", "12월 1주", "A", 2, 3, {"impressions": "B", "clicks": "C"})
+    note = NoteRange("의견", "담당자 의견", "A", 1, 1)
+    return ReportMap("performance", "테스트 보고서", base.pair_tables, (), (item,), (note,), ())
+
+
+# 기본 가짜 엑셀에 "소재"·"의견" 시트를 덧붙인 bytes
+def make_opinion_report_bytes():
+    wb = openpyxl.load_workbook(io.BytesIO(make_report_bytes()))
+    items = wb.create_sheet("소재")
+    for row, values in enumerate((("봄 배너", 10000, 300), ("신상 영상", 20000, 200)), start=2):
+        for column, value in zip("ABC", values):
+            items[f"{column}{row}"] = value
+    wb.create_sheet("의견")["A1"] = "이번 주는 봄 배너가 좋았어요"
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+# 재료가 있는 보고서에서 GPT 결과를 가짜로 돌려주면 DB payload와 응답 둘 다에 aiOpinion·managerNote가 ok로 담기는지 확인
+def test_post_report_saves_opinions(logged_in_client, db_session, monkeypatch):
+    monkeypatch.setattr(
+        "aid.report.router.interpret_structure", lambda workbook: make_opinion_report_map()
+    )
+    result = OpinionResult(opinions=(TableOpinion(0, ("의견1", "의견2")),))
+    monkeypatch.setattr("aid.report.router.generate_opinions", lambda materials: result)
+
+    response = upload(logged_in_client, data=make_opinion_report_bytes())
+
+    assert response.status_code == 201
+    saved = db_session.scalars(select(ReportAnalysis)).one().payload
+    returned = response.json()["assistantMessage"]["report"]
+    for payload in (saved, returned):
+        assert payload["aiOpinion"]["status"] == "ok"
+        assert payload["aiOpinion"]["items"][0]["lines"] == ["의견1", "의견2"]
+        assert payload["managerNote"]["status"] == "ok"
+        assert payload["managerNote"]["notes"][0]["original"]
+        assert "summary" not in payload["managerNote"]["notes"][0]
+        assert payload["counts"]["aiOpinion"] == 1
+
+
+# GPT 결과가 None(실패)이어도 201이고 진단 행이 저장되며 두 구역이 failed인지 확인
+def test_post_report_opinion_failure_still_saves(logged_in_client, db_session, monkeypatch):
+    monkeypatch.setattr(
+        "aid.report.router.interpret_structure", lambda workbook: make_opinion_report_map()
+    )
+    monkeypatch.setattr("aid.report.router.generate_opinions", lambda materials: None)
+
+    response = upload(logged_in_client, data=make_opinion_report_bytes())
+
+    assert response.status_code == 201
+    assert counts(db_session)[1] == 2
+    payload = db_session.scalars(select(ReportAnalysis)).one().payload
+    assert payload["aiOpinion"]["status"] == "failed"
+    assert payload["managerNote"]["status"] == "ok"
+    assert payload["managerNote"]["notes"][0]["original"]
+    assert "summary" not in payload["managerNote"]["notes"][0]
+
+
+# 재료가 없는 보고서는 OpenAI를 부르지 않고(부르면 실패하는 가짜) 두 구역이 none으로 저장되는지 확인
+def test_post_report_without_material_skips_gpt(logged_in_client, db_session, monkeypatch):
+    def fail_if_called():
+        raise AssertionError("재료가 없으면 OpenAI를 부르면 안 된다")
+
+    monkeypatch.setattr("aid.report.opinion.OpenAI", fail_if_called)
+
+    response = upload(logged_in_client)
+
+    assert response.status_code == 201
+    payload = db_session.scalars(select(ReportAnalysis)).one().payload
+    assert payload["aiOpinion"] == {"status": "none", "items": []}
+    assert payload["managerNote"] == {"status": "none", "notes": []}

@@ -58,11 +58,42 @@ export type ReportSkipped = {
     reason: string
 }
 
-// 결과 건수 3종
+// 결과 건수 3종 + AI 참고 의견 건수 (예전 저장분에는 aiOpinion 없음)
 export type ReportCounts = {
     diagnosed: number
     noMatch: number
     skipped: number
+    aiOpinion?: number
+}
+
+// 의견 구역 공통 상태: 정상 / 해당 없음 / 실패
+export type OpinionStatus = 'ok' | 'none' | 'failed'
+
+// AI 참고 의견 한 항목 (표 하나에 대한 의견 줄들과 근거)
+export type AiOpinionItem = {
+    tableTitle: string
+    periodLabel: string
+    basis: string
+    lines: string[]
+}
+
+// AI 참고 의견 전체
+export type AiOpinion = {
+    status: OpinionStatus
+    items: AiOpinionItem[]
+}
+
+// 보고서 담당자 의견 한 칸 (원문만 보여 준다. summary는 예전 저장분에만 있고 화면에서 쓰지 않는다)
+export type ManagerNoteEntry = {
+    title: string
+    original: string
+    summary?: string[] | null
+}
+
+// 보고서 담당자 의견 전체
+export type ManagerNote = {
+    status: OpinionStatus
+    notes: ManagerNoteEntry[]
 }
 
 // 보고서 분석 결과 전체
@@ -76,4 +107,7 @@ export type ReportPayload = {
     counts: ReportCounts
     cards: ReportCard[]
     skipped: ReportSkipped[]
+    // 예전 저장분에는 없을 수 있음
+    aiOpinion?: AiOpinion
+    managerNote?: ManagerNote
 }

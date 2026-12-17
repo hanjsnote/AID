@@ -3,11 +3,18 @@ import dataclasses
 import json
 import logging
 import sys
+import time
 from datetime import date
 
 from dotenv import load_dotenv
 
 from aid.report.compute import UnitMetrics, UnitSkipped, analyze_report
+from aid.report.opinion import (
+    OpinionMaterials,
+    OpinionResult,
+    collect_materials,
+    generate_opinions,
+)
 from aid.report.reader import ReportReadError, read_workbook
 from aid.report.structure import (
     STRUCTURE_REASONING,
@@ -39,6 +46,44 @@ def print_unit(unit: UnitMetrics | UnitSkipped) -> None:
     print(f"  검증: {unit.verification}")
 
 
+def print_materials(materials: OpinionMaterials) -> None:
+    """AI 의견 재료(표마다 고른 항목, 의견 칸 글 앞 200자)를 화면에 보여 준다."""
+
+    print("== AI 의견 재료 ==")
+
+    for index, selection in enumerate(materials.items):
+        print(f"- [표 {index}] {selection.table_title} / {selection.period_label}")
+        print(f"  기준: {selection.basis}")
+
+        for label, rows in (("top", selection.top), ("bottom", selection.bottom)):
+            for row in rows:
+                print(f"  {label}: {row.name} {row.values}")
+
+    for index, note in enumerate(materials.notes):
+        print(f"- [의견 칸 {index}] {note.title}: {note.text[:200]}")
+
+
+def print_opinion_result(
+    materials: OpinionMaterials, result: OpinionResult | None
+) -> None:
+    """GPT가 만든 표 참고 의견 결과를 보여 준다. 실패(None)나 표 재료 없음도 구분해 알려 준다."""
+
+    print("== AI 의견 결과 ==")
+
+    if not materials.items:
+        print("표 재료 없음 - 호출 안 함")
+        return
+
+    if result is None:
+        print("GPT 실패")
+        return
+
+    for opinion in result.opinions:
+        print(f"- [표 {opinion.table_index}]")
+        for line in opinion.lines:
+            print(f"  {line}")
+
+
 def main() -> None:
     """엑셀 파일을 읽어 표 위치 지도와 단위별 지표 결과를 차례로 출력한다."""
 
@@ -57,10 +102,14 @@ def main() -> None:
     with open(args.path, "rb") as file:
         data = file.read()
 
+    start = time.perf_counter()
+
     try:
         workbook = read_workbook(data)
+        read_done = time.perf_counter()
         print(f"== 좌표 텍스트 글자 수: {len(workbook.to_text())}")
         report_map = interpret_structure(workbook, args.reasoning)
+        structure_done = time.perf_counter()
     except (ReportReadError, ReportStructureError) as error:
         print(error)
         sys.exit(1)
@@ -70,8 +119,37 @@ def main() -> None:
 
     print("== 단위별 결과")
 
-    for unit in analyze_report(report_map, workbook, date.today()):
+    units = list(analyze_report(report_map, workbook, date.today()))
+    analyze_done = time.perf_counter()
+
+    for unit in units:
         print_unit(unit)
+
+    materials_start = time.perf_counter()
+    materials = collect_materials(report_map, workbook)
+    materials_done = time.perf_counter()
+    print_materials(materials)
+
+    result = None
+    gpt_seconds = 0.0
+
+    if materials.items:
+        gpt_start = time.perf_counter()
+        result = generate_opinions(materials)
+        gpt_seconds = time.perf_counter() - gpt_start
+
+    print_opinion_result(materials, result)
+
+    print("== 걸린 시간 ==")
+    print(f"읽기: {read_done - start:.1f}초")
+    print(f"구조 해석: {structure_done - read_done:.1f}초")
+    print(f"계산·진단: {analyze_done - structure_done:.1f}초")
+    print(f"의견 재료: {materials_done - materials_start:.1f}초")
+    if materials.has_material:
+        print(f"의견 GPT: {gpt_seconds:.1f}초")
+    else:
+        print("의견 GPT: 0.0 (호출 안 함)")
+    print(f"전체: {time.perf_counter() - start:.1f}초")
 
 
 if __name__ == "__main__":
