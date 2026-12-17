@@ -1,16 +1,25 @@
+import json
+from types import SimpleNamespace
+
 import pytest
+from openai import OpenAIError
 
 from aid.report.opinion import (
     MAX_LINE_CHARS,
     MAX_NOTE_CHARS,
     NO_PERIOD_LABEL,
+    OPINION_MODEL,
+    OPINION_PROMPT,
+    OPINION_REASONING,
     OPINION_SCHEMA,
     ItemRow,
     ItemSelection,
     NoteText,
     OpinionMaterials,
+    OpinionResult,
     build_opinion_input,
     collect_materials,
+    generate_opinions,
     parse_opinion,
     read_item_table,
     read_note,
@@ -478,3 +487,113 @@ def test_parse_opinion_rejects_bad_lines():
     fails(lambda d: d["opinions"][0].update(extra=1), "모르는 키")
     fails(lambda d: d["opinions"][0].update(table_index=True), "정수여야 해요")
     fails(lambda d: d.pop("note_summaries"), "note_summaries 키가 없어요")
+
+
+class FakeClient:
+    """OpenAI 대신 정해 둔 답을 차례로 돌려주는 가짜 클라이언트. 요청은 모두 기록한다."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.requests = []
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, **kwargs):
+        """요청을 기록하고 다음 답을 돌려준다. 답이 예외면 그대로 낸다."""
+        self.requests.append(kwargs)
+        answer = self.answers.pop(0)
+
+        if isinstance(answer, Exception):
+            raise answer
+
+        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+
+        return SimpleNamespace(output_text=text)
+
+
+def install_fake(monkeypatch, answers):
+    """opinion.py가 만드는 OpenAI 클라이언트를 가짜로 바꿔 끼운다."""
+    client = FakeClient(answers)
+    monkeypatch.setattr("aid.report.opinion.OpenAI", lambda: client)
+
+    return client
+
+
+# 재료가 없으면 GPT를 한 번도 부르지 않고 빈 OpinionResult를 돌려주는지 확인
+def test_generate_opinions_skips_call_without_material(monkeypatch):
+    client = install_fake(monkeypatch, [])
+
+    result = generate_opinions(OpinionMaterials(items=(), notes=()))
+
+    assert result == OpinionResult((), ())
+    assert client.requests == []
+
+
+# 표 1개·의견 칸 1개에 올바른 JSON 답이 오면 OpinionResult를 돌려주고 GPT를 1번만 부르는지 확인
+def test_generate_opinions_returns_result(monkeypatch):
+    answer = {
+        "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
+        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
+    }
+    client = install_fake(monkeypatch, [answer])
+
+    result = generate_opinions(make_materials(tables=1, notes=1))
+
+    assert isinstance(result, OpinionResult)
+    assert result.opinions[0].lines == ("하나", "둘")
+    assert result.note_summaries[0].lines == ("정리",)
+    assert len(client.requests) == 1
+
+
+# 모델·reasoning·지시문·입력 글·strict 스키마·store가 정해진 대로 나가는지 확인
+def test_generate_opinions_request_options(monkeypatch):
+    answer = {
+        "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
+        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
+    }
+    client = install_fake(monkeypatch, [answer])
+    materials = make_materials(tables=1, notes=1)
+
+    generate_opinions(materials)
+
+    request = client.requests[0]
+    assert request["model"] == OPINION_MODEL == "gpt-6-luna"
+    assert request["reasoning"] == {"effort": OPINION_REASONING}
+    assert OPINION_REASONING == "low"
+    assert request["instructions"] == OPINION_PROMPT
+    assert request["input"] == (
+        "아래 재료로 참고 의견과 담당자 의견 정리를 만들어.\n\n"
+        + build_opinion_input(materials)
+    )
+    assert request["text"]["format"]["type"] == "json_schema"
+    assert request["text"]["format"]["name"] == "opinion"
+    assert request["text"]["format"]["strict"] is True
+    assert request["text"]["format"]["schema"] == OPINION_SCHEMA
+    assert request["store"] is False
+
+
+# GPT 호출이 OpenAIError(하위 예외)로 실패하면 None을 돌려주고 재요청하지 않는지 확인
+def test_generate_opinions_none_on_openai_error(monkeypatch):
+    client = install_fake(monkeypatch, [OpenAIError("fail")])
+
+    assert generate_opinions(make_materials(tables=1, notes=1)) is None
+    assert len(client.requests) == 1
+
+
+# 답이 JSON이 아니면 None을 돌려주고 재요청하지 않는지 확인
+def test_generate_opinions_none_on_invalid_json(monkeypatch):
+    client = install_fake(monkeypatch, ["not json"])
+
+    assert generate_opinions(make_materials(tables=1, notes=1)) is None
+    assert len(client.requests) == 1
+
+
+# 표가 2개인데 index 0만 있는 답이면 검사에서 걸려 None을 돌려주고 재요청하지 않는지 확인
+def test_generate_opinions_none_on_invalid_result(monkeypatch):
+    answer = {
+        "opinions": [{"table_index": 0, "lines": ["하나", "둘"]}],
+        "note_summaries": [{"note_index": 0, "lines": ["정리"]}],
+    }
+    client = install_fake(monkeypatch, [answer])
+
+    assert generate_opinions(make_materials(tables=2, notes=1)) is None
+    assert len(client.requests) == 1

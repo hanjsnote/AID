@@ -1,6 +1,10 @@
+import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Literal
+
+from openai import OpenAI, OpenAIError
 
 from aid.report.compose import format_row_values
 from aid.report.compute import CellValues, to_number
@@ -486,3 +490,68 @@ def parse_opinion(data: object, materials: OpinionMaterials) -> OpinionResult:
         opinions=tuple(TableOpinion(index, lines) for index, lines in opinions),
         note_summaries=tuple(NoteSummary(index, lines) for index, lines in summaries),
     )
+
+
+logger = logging.getLogger(__name__)
+
+OPINION_MODEL = "gpt-6-luna"
+OPINION_REASONING = "low"
+OPINION_PROMPT = """너는 광고 보고서를 읽고 참고 의견을 쓰는 도우미야.
+입력은 서비스가 보고서에서 골라 계산한 숫자([표 N])와 보고서 담당자가 쓴 글([의견 칸 N])이야.
+
+[참고 의견: opinions]
+- 입력의 [표 N]마다 하나씩 쓰고 table_index는 N이야.
+- lines는 2~3줄이고, 한 줄에 한 문장씩 "~해요"체로 써.
+- 입력에 적힌 항목 이름과 숫자만 써. 평균, 합계, 차이, 배수처럼 입력에 없는 숫자를 새로 계산하거나 만들지 마.
+- 좋은 항목과 나쁜 항목이 어떻게 다른지 짚고, 검토해 볼 만한 일을 하나 제안해. "검토해 볼 만해요"처럼 단정하지 않게 써.
+- 표마다 기간이 다를 수 있으니 다른 표나 다른 기간과 비교하지 마.
+- 기준 줄에서 제외된 항목에 대해서는 말하지 마.
+- "패턴", "진단 유형" 같은 말은 쓰지 마. 이 의견은 패턴표를 쓰지 않은 참고 의견이야.
+
+[담당자 의견 정리: note_summaries]
+- 입력의 [의견 칸 N]마다 하나씩 쓰고 note_index는 N이야.
+- lines는 1~3줄이고, 담당자가 쓴 내용만 짧게 정리해. 네 판단이나 제안을 더하지 마.
+- 숫자와 이름은 글에 적힌 그대로 옮겨.
+
+[출력]
+- 입력에 있는 index를 빠짐없이 한 번씩만 써. 입력에 [표 N]이 없으면 opinions는 빈 목록, [의견 칸 N]이 없으면 note_summaries는 빈 목록이야.
+- 한 줄은 200자를 넘기지 마."""
+
+
+def generate_opinions(materials: OpinionMaterials) -> OpinionResult | None:
+    """재료로 GPT 참고 의견을 만든다. 재료가 없으면 GPT를 부르지 않고 빈 결과를 돌려준다.
+    호출이 실패하거나 답이 형식에 맞지 않으면 예외 대신 None을 돌려주고 다시 요청하지 않는다."""
+
+    if not materials.has_material:
+        return OpinionResult((), ())
+
+    client = OpenAI()
+
+    try:
+        response = client.responses.create(
+            model=OPINION_MODEL,
+            instructions=OPINION_PROMPT,
+            input="아래 재료로 참고 의견과 담당자 의견 정리를 만들어.\n\n"
+            + build_opinion_input(materials),
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "opinion",
+                    "strict": True,
+                    "schema": OPINION_SCHEMA,
+                }
+            },
+            reasoning={"effort": OPINION_REASONING},
+            store=False,
+        )
+        data = json.loads(response.output_text)
+
+        return parse_opinion(data, materials)
+    except OpenAIError as error:
+        logger.warning("AI 의견 GPT 호출 실패: %s", type(error).__name__)
+
+        return None
+    except ValueError as error:
+        logger.warning("AI 의견 GPT 답 검사 실패: %s", error)
+
+        return None
