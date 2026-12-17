@@ -135,6 +135,7 @@ pair_tables, row_metric_tables, series_tables에는 노출·클릭·비용이 �
    - granularity: 행이 하루씩이면 day, 주(1주차, 11/03~11/09 등)면 week, 월이면 month
    - date_column은 날짜 열, first_row~last_row는 첫 날짜 행부터 마지막 날짜 행까지다. 합계·평균 행은 넣지 않는다.
    - 표 하나가 단위 하나다. 같은 표에 전체(TOTAL) 열 묶음과 상품별 열 묶음이 나란히 있으면 전체 열 묶음만 columns에 넣는다.
+   - 한 시트에 매체 합계 일별 표와 상품·지면·캠페인·소재별 일별 표가 함께 있으면 매체 합계 표만 series_tables에 넣고 나머지는 ignored에 넣는다. 상품·지면 이름(예: 디스플레이, 비즈보드)은 매체 이름이 아니다.
 4. item_tables: 한 기간에 소재나 키워드를 여러 개 나열한 표. 상품별 표는 item이 아니라 ignored다. item_column은 항목 이름 열, period_label은 표에 적힌 기간(없으면 null)이다.
 5. ignored: 나머지 전부. 예산·소진 현황, KPI 목표·달성률, 표의 숫자를 문장으로 다시 적은 요약, 제안서·향후 계획, RAW 데이터, 게재 증빙, 상품별 표, 오류값(#REF!, #VALUE!)이 많은 표. 확실하지 않은 표도 여기에 넣는다.
 
@@ -146,9 +147,11 @@ pair_tables, row_metric_tables, series_tables에는 노출·클릭·비용이 �
 
 [단위 units와 level]
 - 매체 행은 level media, name은 표에 적힌 매체 이름 그대로 쓴다.
-- 전체 합계 행(Grand Total, 총합계, 전체, TOTAL)은 level total이다.
+- 보고서 전체(모든 매체)를 합친 Grand Total·TOTAL 행이나 표만 level total로 한다.
+- 매체별로 나뉜 시트나 매체별 표 안에 있는 Total·합계 표나 행은 그 매체 하나의 합계이므로 level media로 하고, unit_name은 매체 이름(시트 이름이나 표 제목에서)으로 한다. level total 단위는 보고서 전체에서 최대 1개다.
+- 표 머리글의 'Daily Total'이나 표 맨 위·아래의 Total·합계 행은 그 표 하나의 합계 행이지 보고서 전체 합계가 아니다. level은 그 표가 무엇을 나타내는지(보고서 전체 / 매체 하나)로 정한다.
 - Sub Total·소계·중간 합계 행과 상품·소재·캠페인 같은 하위 행은 units에 넣지 않는다.
-- 표 안에 단위 이름이 없으면 표 제목이나 시트 이름에서 매체 이름을 찾는다. 보고서 전체 값이면 name은 "전체", level은 total이다.
+- 표 안에 단위 이름이 없으면 표 제목이나 시트 이름에서 매체 이름을 찾는다. 시트가 매체별로 나뉘어 있으면 그 시트의 합계 표는 시트 이름을 name으로 하는 level media다. 여러 매체를 합친 보고서 전체 값일 때만 name은 "전체", level은 total이다.
 
 [그 밖의 값]
 - cost_vat: 광고비 머리글·표 제목·주석에 vat+나 VAT 포함이 있으면 included, vat-나 VAT 별도·제외가 있으면 excluded, 표기가 없으면 unknown. 표마다 따로 판단한다.
@@ -284,6 +287,29 @@ def check_ranges(report_map: ReportMap, workbook: WorkbookData) -> None:
         _check_row(note.last_row, last_row, f"{path}.last_row")
 
 
+def check_levels(report_map: ReportMap) -> None:
+    """main 표에서 level이 total인 단위가 2개 이상이면 ValueError. check 표는 세지 않는다."""
+
+    total_count = 0
+
+    for table in report_map.pair_tables:
+        if table.role == "main":
+            total_count += sum(unit.level == "total" for unit in table.units)
+
+    for table in report_map.row_metric_tables:
+        if table.role == "main":
+            total_count += sum(unit.level == "total" for unit in table.units)
+
+    # series 표는 항상 main이고 단위가 표 하나에 하나다
+    total_count += sum(table.level == "total" for table in report_map.series_tables)
+
+    if total_count >= 2:
+        raise ValueError(
+            f"level: total 단위가 {total_count}개예요. total은 보고서 전체(모든 매체) 합계 "
+            "하나에만 쓰고, 매체 시트 안의 Total·합계는 그 매체의 media로 짚어야 해요"
+        )
+
+
 def _request(client, request_input, reasoning: str) -> str:
     """GPT에 표 위치 지도를 요청하고 답 글자를 돌려준다."""
 
@@ -315,6 +341,7 @@ def _parse_answer(answer: str, workbook: WorkbookData) -> ReportMap:
         raise ReportStructureError(UNSUPPORTED_MESSAGE)
 
     check_ranges(report_map, workbook)
+    check_levels(report_map)
 
     return report_map
 

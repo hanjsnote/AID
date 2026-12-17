@@ -14,6 +14,7 @@ from aid.report.structure import (
     MAX_TEXT_CHARS,
     STRUCTURE_PROMPT,
     ReportStructureError,
+    check_levels,
     check_ranges,
     interpret_structure,
 )
@@ -392,3 +393,64 @@ def test_check_ranges_column_out_of_range():
         check_ranges(report, workbook)
 
     assert str(error.value) == "pair_tables[0].curr_columns.impressions: 읽은 범위 밖의 열이에요"
+
+
+def total_series(level="total"):
+    """level만 바꾼 series 표 dict를 만든다. total이면 이름을 "전체"로 둔다."""
+    name = "전체" if level == "total" else "알파"
+
+    return {**series_table(), "unit_name": name, "level": level}
+
+
+# main 표에 total이 하나(series total 1 + media 2)면 통과하는지 확인
+def test_check_levels_allows_single_total():
+    report = parse_report_map(make_map(
+        series=[total_series("total"), total_series("media"), total_series("media")],
+    ))
+
+    check_levels(report)
+
+
+# main 표에 total이 둘(series 2개 모두 total)이면 거절하는지 확인
+def test_check_levels_rejects_two_main_totals():
+    report = parse_report_map(make_map(series=[total_series(), total_series()]))
+
+    with pytest.raises(ValueError) as error:
+        check_levels(report)
+
+    assert "total 단위가 2개" in str(error.value)
+
+
+# 검증(check) 표의 total은 세지 않는지 확인 (pair main total 1 + pair check total 1)
+def test_check_levels_ignores_check_tables():
+    total_unit = {"name": "전체", "level": "total", "prev_row": 5, "curr_row": 6}
+    main = {**pair_table(), "units": [total_unit]}
+    check = {**pair_table(), "role": "check", "units": [total_unit]}
+
+    check_levels(parse_report_map(make_map(pair=[main, check])))
+
+
+# 첫 답이 total 2개면 이유를 붙여 1번 다시 요청하고, 고친 답(media 2)을 쓰는지 확인
+def test_interpret_retries_when_two_totals(monkeypatch):
+    client = install(monkeypatch, [
+        make_map(series=[total_series(), total_series()]),
+        make_map(series=[total_series("media"), total_series("media")]),
+    ])
+
+    result = interpret_structure(make_workbook())
+
+    assert [table.level for table in result.series_tables] == ["media", "media"]
+    assert len(client.requests) == 2
+    assert "total 단위가 2개" in client.requests[1]["input"][2]["content"]
+
+
+# 다시 요청한 답도 total 2개면 해석 실패로 끝나고 GPT를 2번만 부르는지 확인
+def test_interpret_fails_when_two_totals_twice(monkeypatch):
+    two_totals = make_map(series=[total_series(), total_series()])
+    client = install(monkeypatch, [two_totals, two_totals])
+
+    with pytest.raises(ReportStructureError) as error:
+        interpret_structure(make_workbook())
+
+    assert str(error.value) == "보고서 구조를 해석하지 못했어요"
+    assert len(client.requests) == 2
