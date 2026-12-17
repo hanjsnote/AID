@@ -1,0 +1,303 @@
+from aid.report.opinion import (
+    MAX_NOTE_CHARS,
+    NO_PERIOD_LABEL,
+    collect_materials,
+    read_item_table,
+    read_note,
+)
+from aid.report.schema import ItemTable, NoteRange, ReportMap
+
+# aid/report/opinion.py(소재·키워드 표와 의견 칸에서 AI 의견 재료 모으기)를 확인하는 테스트.
+# 실제 엑셀 대신 dict로 만든 가짜 셀 조회기를 쓴다.
+
+SHEET = "소재"
+FULL_COLUMNS = {
+    "impressions": "B",
+    "clicks": "C",
+    "cost": "D",
+    "conversions": "E",
+}
+CTR_COLUMNS = {"impressions": "B", "clicks": "C"}
+
+
+class FakeCells:
+    """(시트, 열, 행) → 값을 담아 두고 get으로 꺼내 주는 가짜 셀 조회기."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def get(self, sheet, column, row):
+        """칸 값을 돌려준다. 없으면 None."""
+
+        return self.data.get((sheet, column, row))
+
+
+def build_cells(rows, sheet=SHEET, first_row=2):
+    """행 목록(이름, 노출, 클릭, 비용, 전환)을 A~E 열 가짜 셀로 만든다. 값이 None이면 칸을 비운다."""
+
+    data = {}
+
+    for offset, row in enumerate(rows):
+        for column, value in zip("ABCDE", row):
+            if value is not None:
+                data[(sheet, column, first_row + offset)] = value
+
+    return FakeCells(data)
+
+
+def make_table(rows, columns=None, period_label="12월 1주", sheet=SHEET, first_row=2):
+    """행 개수에 맞는 ItemTable을 만든다."""
+
+    return ItemTable(
+        sheet=sheet,
+        title="소재별 성과",
+        period_label=period_label,
+        item_column="A",
+        first_row=first_row,
+        last_row=first_row + len(rows) - 1,
+        columns=FULL_COLUMNS if columns is None else columns,
+    )
+
+
+def ctr_rows(count, impressions=10000):
+    """클릭이 100씩 늘어 CTR이 항목 번호 순으로 높아지는 행 목록."""
+
+    return [(f"소재{i}", impressions, i * 100, None, None) for i in range(1, count + 1)]
+
+
+def names(rows):
+    """ItemRow 목록의 이름만 뽑는다."""
+
+    return [row.name for row in rows]
+
+
+# 전환 열 없는 8개 항목: CTR 높은 순 상위 3개, 낮은 것부터 하위 3개, sort_by ctr
+def test_item_ctr_top_and_bottom():
+    rows = ctr_rows(8)
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert result.sort_by == "ctr"
+    assert names(result.top) == ["소재8", "소재7", "소재6"]
+    assert names(result.bottom) == ["소재1", "소재2", "소재3"]
+    assert result.excluded_count == 0
+    assert result.basis == "CTR 기준 상위 3개·하위 3개"
+
+
+# 노출 999 항목이 섞이면 제외하고 excluded_count 1, basis에 "노출 1,000 미만 1개 제외"
+def test_item_ctr_excludes_low_impressions():
+    rows = ctr_rows(4) + [("적은노출", 999, 500, None, None)]
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert "적은노출" not in names(result.top)
+    assert result.excluded_count == 1
+    assert result.basis == "CTR 기준 항목 4개 전부 · 노출 1,000 미만 1개 제외"
+
+
+# 항목 5개면 top 5개 전부, bottom은 비고, basis "CTR 기준 항목 5개 전부"
+def test_item_all_rows_when_six_or_less():
+    rows = ctr_rows(5)
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert len(result.top) == 5
+    assert result.bottom == ()
+    assert result.basis == "CTR 기준 항목 5개 전부"
+
+
+# 전환·비용이 있으면 CPA 낮은 순으로 고르고 values에 전환수·CPA가 들어간다
+def test_item_cpa_sort():
+    rows = [
+        ("A", 10000, 100, 10000, 10),
+        ("B", 10000, 100, 5000, 10),
+        ("C", 10000, 100, 20000, 10),
+    ]
+    result = read_item_table(make_table(rows), build_cells(rows))
+
+    assert result.sort_by == "cpa"
+    assert names(result.top) == ["B", "A", "C"]
+    assert result.top[0].values["전환수"] == "10"
+    assert result.top[0].values["CPA"] == "500"
+    assert result.top[0].values["CPC"] == "50"
+
+
+# 전환 0 항목과 비용 0 항목은 CPA 후보에서 빠지고 basis에 "전환·비용 0인 항목"이 적힌다
+def test_item_cpa_excludes_zero_conversions():
+    rows = [
+        ("A", 10000, 100, 10000, 10),
+        ("B", 10000, 100, 4000, 5),
+        ("전환없음", 10000, 100, 5000, 0),
+        ("비용없음", 10000, 100, 0, 3),
+    ]
+    result = read_item_table(make_table(rows), build_cells(rows))
+
+    assert result.sort_by == "cpa"
+    assert names(result.top) == ["B", "A"]
+    assert result.excluded_count == 2
+    assert result.basis == "CPA 기준 항목 2개 전부 · 전환·비용 0인 항목 2개 제외"
+
+
+# 전환이 모두 0이면 CTR 기준으로 돌아가고, 제외 개수는 CTR 기준으로 다시 센다
+def test_item_cpa_falls_back_to_ctr():
+    rows = [
+        ("A", 10000, 100, 5000, 0),
+        ("B", 10000, 300, 5000, 0),
+        ("C", 500, 10, 5000, 0),
+    ]
+    result = read_item_table(make_table(rows), build_cells(rows))
+
+    assert result.sort_by == "ctr"
+    assert names(result.top) == ["B", "A"]
+    assert result.excluded_count == 1
+    assert "전환수" not in result.top[0].values
+
+
+# 합계·Sub Total·Grand Total·TOTAL·빈 이름 행은 빠지고 "totalcare" 항목은 남는다
+def test_item_skips_total_and_empty_name():
+    rows = [
+        ("합계", 90000, 900, None, None),
+        ("Sub Total", 90000, 900, None, None),
+        ("Grand Total", 90000, 900, None, None),
+        ("TOTAL", 90000, 900, None, None),
+        ("총계", 90000, 900, None, None),
+        (None, 10000, 400, None, None),
+        ("   ", 10000, 500, None, None),
+        ("totalcare", 10000, 200, None, None),
+        ("A", 10000, 100, None, None),
+    ]
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert names(result.top) == ["totalcare", "A"]
+
+
+# 클릭 칸이 #VALUE!처럼 읽을 수 없는 행은 빠진다
+def test_item_skips_unreadable_values():
+    rows = [
+        ("A", 10000, 100, None, None),
+        ("깨짐", 10000, "#VALUE!", None, None),
+        ("B", 10000, 200, None, None),
+    ]
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert names(result.top) == ["B", "A"]
+
+
+# 모든 항목이 노출 1,000 미만이면 고를 항목이 없어 None
+def test_item_none_without_candidates():
+    rows = [("A", 999, 10, None, None), ("B", 500, 20, None, None)]
+
+    assert read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows)) is None
+
+
+# 클릭 열이 없고 전환 열도 없으면 어느 기준도 못 써서 None
+def test_item_none_without_required_columns():
+    rows = [("A", 10000, None, 5000, None), ("B", 20000, None, 6000, None)]
+    columns = {"impressions": "B", "cost": "D"}
+
+    assert read_item_table(make_table(rows, columns), build_cells(rows)) is None
+
+
+# period_label이 None이거나 비어 있으면 "기간 표시 없음"
+def test_item_default_period_label():
+    rows = ctr_rows(2)
+    cells = build_cells(rows)
+
+    assert read_item_table(make_table(rows, CTR_COLUMNS, period_label=None), cells).period_label == NO_PERIOD_LABEL
+    assert read_item_table(make_table(rows, CTR_COLUMNS, period_label="  "), cells).period_label == NO_PERIOD_LABEL
+    assert read_item_table(make_table(rows, CTR_COLUMNS), cells).period_label == "12월 1주"
+
+
+# 노출 52300·클릭 1240이면 "52,300"·"1,240"·CTR "2.37%", CPA 정렬에서 노출 0 항목의 CTR은 "-"
+def test_item_display_values():
+    rows = [("A", 52300, 1240, None, None)]
+    result = read_item_table(make_table(rows, CTR_COLUMNS), build_cells(rows))
+
+    assert result.top[0].values == {"노출수": "52,300", "클릭수": "1,240", "CTR": "2.37%"}
+
+    cpa_rows = [("노출없음", 0, 0, 1000, 5)]
+    cpa_result = read_item_table(make_table(cpa_rows), build_cells(cpa_rows))
+
+    assert cpa_result.top[0].values["CTR"] == "-"
+    assert cpa_result.top[0].values["CPC"] == "-"
+    assert cpa_result.top[0].values["CPA"] == "200"
+
+
+def make_note(first_row=1, last_row=4, sheet="의견"):
+    """A열 의견 칸 범위를 만든다."""
+
+    return NoteRange(sheet=sheet, title="담당자 의견", column="A", first_row=first_row, last_row=last_row)
+
+
+# 같은 글이 3행 반복되고 뒤에 다른 글이 오면 한 번씩만, 줄바꿈으로 합친다
+def test_note_dedupes_merged_lines():
+    cells = FakeCells({
+        ("의견", "A", 1): "  노출이 늘었어요  ",
+        ("의견", "A", 2): "노출이 늘었어요",
+        ("의견", "A", 3): "노출이 늘었어요",
+        ("의견", "A", 4): "전환은 줄었어요",
+    })
+    result = read_note(make_note(), cells)
+
+    assert result.title == "담당자 의견"
+    assert result.text == "노출이 늘었어요\n전환은 줄었어요"
+
+
+# 2,500자 글은 2,000자까지만 남기고 끝에 "…"를 붙인다
+def test_note_truncates_long_text():
+    cells = FakeCells({("의견", "A", 1): "가" * 2500})
+    result = read_note(make_note(1, 1), cells)
+
+    assert result.text == "가" * MAX_NOTE_CHARS + "…"
+
+
+# 빈 칸뿐이면 None
+def test_note_none_when_empty():
+    cells = FakeCells({("의견", "A", 2): "   "})
+
+    assert read_note(make_note(), cells) is None
+
+
+def make_report_map(item_tables, notes):
+    """항목 표와 의견 칸만 채운 ReportMap을 만든다."""
+
+    return ReportMap(
+        report_type="performance",
+        report_title=None,
+        pair_tables=(),
+        series_tables=(),
+        item_tables=tuple(item_tables),
+        notes=tuple(notes),
+        ignored=(),
+    )
+
+
+# 항목 표 3개(그중 1개는 결과 없음)와 의견 1개를 주면 순서를 지키고 None은 빠지며 has_material이 True
+def test_collect_materials_order():
+    first = ctr_rows(2)
+    empty = [("A", 10, 1, None, None)]
+    last = ctr_rows(3)
+    data = {}
+    data.update(build_cells(first, sheet="s1").data)
+    data.update(build_cells(empty, sheet="s2").data)
+    data.update(build_cells(last, sheet="s3").data)
+    data[("의견", "A", 1)] = "좋아요"
+    report_map = make_report_map(
+        [
+            make_table(first, CTR_COLUMNS, sheet="s1"),
+            make_table(empty, CTR_COLUMNS, sheet="s2"),
+            make_table(last, CTR_COLUMNS, sheet="s3"),
+        ],
+        [make_note(1, 1)],
+    )
+    result = collect_materials(report_map, FakeCells(data))
+
+    assert [len(item.top) for item in result.items] == [2, 3]
+    assert [note.text for note in result.notes] == ["좋아요"]
+    assert result.has_material is True
+
+
+# 항목 표도 의견 칸도 없으면 has_material이 False
+def test_collect_materials_empty():
+    result = collect_materials(make_report_map([], []), FakeCells({}))
+
+    assert result.items == ()
+    assert result.notes == ()
+    assert result.has_material is False

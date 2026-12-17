@@ -1,0 +1,291 @@
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from aid.report.compose import format_row_values
+from aid.report.compute import CellValues, to_number
+from aid.report.schema import ItemTable, NoteRange, ReportMap
+
+# 보고서 AI 의견에 쓸 재료를 엑셀 값에서 모으는 파일.
+# 소재·키워드 표에서는 CPA(없으면 CTR) 기준으로 좋은 항목·나쁜 항목을 Python 규칙으로 고르고,
+# 담당자 의견 칸에서는 글을 모은다. 숫자 읽기·계산·고르기는 모두 여기서 하고 GPT는 부르지 않는다.
+
+TOP_COUNT = 3
+MIN_IMPRESSIONS = 1000
+MAX_NOTE_CHARS = 2000
+NO_PERIOD_LABEL = "기간 표시 없음"
+
+# 합계 행으로 보는 글자. "합계"·"총계"는 포함 여부로, "total"은 단어 단위로 찾는다.
+TOTAL_KOREAN_WORDS = ("합계", "총계")
+TOTAL_ENGLISH_PATTERN = re.compile(r"\btotal\b")
+
+# 항목 표에서 읽는 원값 지표 → 엔진 지표 이름
+RAW_NAMES = {
+    "impressions": "노출수",
+    "clicks": "클릭수",
+    "cost": "매체비",
+    "conversions": "전환수",
+}
+
+
+@dataclass(frozen=True)
+class ItemRow:
+    """고른 항목 하나. values는 화면·프롬프트에 쓸 표시 문자열(키는 엔진 지표 이름)."""
+
+    name: str
+    values: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ItemSelection:
+    """항목 표 하나에서 고른 결과. 정렬 기준, 좋은 항목, 나쁜 항목, 제외 개수, 기준 설명."""
+
+    table_title: str
+    period_label: str
+    sort_by: Literal["cpa", "ctr"]
+    top: tuple[ItemRow, ...]
+    bottom: tuple[ItemRow, ...]
+    excluded_count: int
+    basis: str
+
+
+@dataclass(frozen=True)
+class NoteText:
+    """담당자 의견 칸에서 모은 글."""
+
+    title: str
+    text: str
+
+
+@dataclass(frozen=True)
+class OpinionMaterials:
+    """AI 의견에 쓸 재료 전체."""
+
+    items: tuple[ItemSelection, ...]
+    notes: tuple[NoteText, ...]
+
+    @property
+    def has_material(self) -> bool:
+        """재료가 하나라도 있으면 True. 없으면 GPT를 부르지 않는다."""
+
+        return bool(self.items or self.notes)
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """읽은 항목 하나와 정렬 점수. 내부에서만 쓴다."""
+
+    name: str
+    raw: dict[str, float]
+    score: float
+
+
+def _is_total_name(name: str) -> bool:
+    """항목 이름이 합계 행(합계·총계·total)인지 확인한다. "totalcare" 같은 이름은 합계가 아니다."""
+
+    lowered = name.lower()
+
+    if any(word in lowered for word in TOTAL_KOREAN_WORDS):
+        return True
+
+    return TOTAL_ENGLISH_PATTERN.search(lowered) is not None
+
+
+def _read_rows(table: ItemTable, cells: CellValues) -> list[tuple[str, dict[str, float]]]:
+    """표의 항목 행을 (이름, 원값) 목록으로 읽는다. 이름이 없거나 합계이거나 값을 못 읽는 행은 뺀다."""
+
+    mapped = {metric: column for metric, column in table.columns.items() if metric in RAW_NAMES}
+    rows = []
+
+    for row in range(table.first_row, table.last_row + 1):
+        value = cells.get(table.sheet, table.item_column, row)
+        name = "" if value is None else str(value).strip()
+
+        if not name or _is_total_name(name):
+            continue
+
+        raw = {}
+
+        for metric, column in mapped.items():
+            number = to_number(cells.get(table.sheet, column, row))
+
+            if number is None:
+                break
+
+            raw[metric] = number
+        else:
+            rows.append((name, raw))
+
+    return rows
+
+
+def _divide(top: float, bottom: float) -> float | None:
+    """나눗셈. 분모가 0 이하면 None."""
+
+    return top / bottom if bottom > 0 else None
+
+
+def _show(label: str, value: float | None) -> str:
+    """값 하나를 표시 문자열로 만든다(compose.format_row_values 재사용). 값이 없으면 "-"."""
+
+    return format_row_values(label, value, value, "same")[1]
+
+
+def _make_values(raw: dict[str, float], sort_by: str) -> dict[str, str]:
+    """항목 하나의 표시 문자열을 만든다. 매핑되지 않은 지표는 키를 만들지 않는다."""
+
+    values = {}
+
+    if "impressions" in raw:
+        values["노출수"] = _show("노출수", raw["impressions"])
+
+    if "clicks" in raw:
+        values["클릭수"] = _show("클릭수", raw["clicks"])
+
+    if "impressions" in raw and "clicks" in raw:
+        values["CTR"] = _show("CTR", _divide(raw["clicks"], raw["impressions"]))
+
+    if "cost" in raw and "clicks" in raw:
+        values["CPC"] = _show("CPC", _divide(raw["cost"], raw["clicks"]))
+
+    if sort_by == "cpa":
+        values["전환수"] = _show("전환수", raw["conversions"])
+        values["CPA"] = _show("CPA", _divide(raw["cost"], raw["conversions"]))
+
+    return values
+
+
+def _pick_candidates(
+    rows: list[tuple[str, dict[str, float]]], sort_by: str
+) -> tuple[list[_Candidate], int] | None:
+    """정렬 기준에 쓸 수 있는 항목만 골라 (후보, 제외 개수)를 돌려준다. 기준을 쓸 수 없으면 None."""
+
+    if not rows:
+        return None
+
+    needed = ("conversions", "cost") if sort_by == "cpa" else ("impressions", "clicks")
+
+    if not all(metric in rows[0][1] for metric in needed):
+        return None
+
+    candidates = []
+
+    for name, raw in rows:
+        if sort_by == "cpa":
+            if raw["conversions"] <= 0 or raw["cost"] <= 0:
+                continue
+
+            score = raw["cost"] / raw["conversions"]
+        else:
+            if raw["impressions"] < MIN_IMPRESSIONS:
+                continue
+
+            score = raw["clicks"] / raw["impressions"]
+
+        candidates.append(_Candidate(name, raw, score))
+
+    return candidates, len(rows) - len(candidates)
+
+
+def _basis_text(sort_by: str, split: bool, count: int, excluded: int) -> str:
+    """고른 기준을 사람이 읽을 문장으로 만든다."""
+
+    label = "CPA" if sort_by == "cpa" else "CTR"
+
+    if split:
+        text = f"{label} 기준 상위 {TOP_COUNT}개·하위 {TOP_COUNT}개"
+    else:
+        text = f"{label} 기준 항목 {count}개 전부"
+
+    if excluded:
+        if sort_by == "cpa":
+            text += f" · 전환·비용 0인 항목 {excluded}개 제외"
+        else:
+            text += f" · 노출 {MIN_IMPRESSIONS:,} 미만 {excluded}개 제외"
+
+    return text
+
+
+def read_item_table(table: ItemTable, cells: CellValues) -> ItemSelection | None:
+    """항목 표에서 좋은 항목·나쁜 항목을 고른다. 고를 항목이 없으면 None.
+
+    전환·비용이 있으면 CPA(낮을수록 좋음), 쓸 수 없거나 후보가 없으면
+    CTR(높을수록 좋음)로 고른다.
+    """
+
+    rows = _read_rows(table, cells)
+    sort_by = "cpa"
+    picked = _pick_candidates(rows, "cpa")
+
+    if picked is None or not picked[0]:
+        sort_by = "ctr"
+        picked = _pick_candidates(rows, "ctr")
+
+    if picked is None or not picked[0]:
+        return None
+
+    candidates, excluded = picked
+    higher_is_better = sort_by == "ctr"
+    # 값이 같으면 원래 행 순서가 남도록(정렬은 순서를 지킨다) 정렬한다
+    good_first = sorted(candidates, key=lambda c: c.score, reverse=higher_is_better)
+    split = len(candidates) > TOP_COUNT * 2
+
+    if split:
+        worst_first = sorted(candidates, key=lambda c: c.score, reverse=not higher_is_better)
+        top = good_first[:TOP_COUNT]
+        bottom = worst_first[:TOP_COUNT]
+    else:
+        top = good_first
+        bottom = []
+
+    def to_row(candidate: _Candidate) -> ItemRow:
+        """후보 하나를 표시 문자열을 가진 ItemRow로 바꾼다."""
+
+        return ItemRow(candidate.name, _make_values(candidate.raw, sort_by))
+
+    return ItemSelection(
+        table_title=table.title,
+        period_label=(table.period_label or "").strip() or NO_PERIOD_LABEL,
+        sort_by=sort_by,
+        top=tuple(to_row(c) for c in top),
+        bottom=tuple(to_row(c) for c in bottom),
+        excluded_count=excluded,
+        basis=_basis_text(sort_by, split, len(candidates), excluded),
+    )
+
+
+def read_note(note: NoteRange, cells: CellValues) -> NoteText | None:
+    """의견 칸의 글을 모은다. 빈 칸과, 병합 때문에 바로 앞 줄과 같은 줄은 한 번만 넣는다."""
+
+    lines: list[str] = []
+
+    for row in range(note.first_row, note.last_row + 1):
+        value = cells.get(note.sheet, note.column, row)
+        text = "" if value is None else str(value).strip()
+
+        if not text or (lines and lines[-1] == text):
+            continue
+
+        lines.append(text)
+
+    if not lines:
+        return None
+
+    text = "\n".join(lines)
+
+    if len(text) > MAX_NOTE_CHARS:
+        text = text[:MAX_NOTE_CHARS] + "…"
+
+    return NoteText(title=note.title, text=text)
+
+
+def collect_materials(report_map: ReportMap, cells: CellValues) -> OpinionMaterials:
+    """보고서의 항목 표와 의견 칸에서 AI 의견 재료를 원래 순서대로 모은다."""
+
+    items = (read_item_table(table, cells) for table in report_map.item_tables)
+    notes = (read_note(note, cells) for note in report_map.notes)
+
+    return OpinionMaterials(
+        items=tuple(item for item in items if item is not None),
+        notes=tuple(note for note in notes if note is not None),
+    )
