@@ -6,6 +6,9 @@ export type MessageDiagnosis = {
     recorded: boolean
 }
 
+// 보고서 분석 결과 카드의 내용. 상세 카드 타입은 다음 작업에서 정함
+export type ReportPayload = Record<string, unknown>
+
 // 채팅 메시지 하나가 어떤 정보를 가져야 하는지 정의
 export type ChatMessage = {
     id: number
@@ -15,4 +18,8 @@ export type ChatMessage = {
     diagnosis: MessageDiagnosis | null
     // 서버 응답을 받지 못했을 때의 안내 메시지인지 표시
     isError?: boolean
+    // 보고서 분석 답변이면 결과 카드 내용, 그 외는 null
+    report?: ReportPayload | null
+    // true면 오류 말풍선에 [다시 시도]를 보이지 않음
+    noRetry?: boolean
 }

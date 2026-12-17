@@ -7,6 +7,12 @@ import ChatInput from './components/ChatInput'
 import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
 import { recordDiagnosis } from './api/diagnosesApi'
+import {
+  postReport,
+  ReportUploadError,
+  UPLOAD_FAILED_MESSAGE,
+  validateReportFile,
+} from './api/reportsApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
 import ConfirmModal from './components/ConfirmModal'
@@ -390,6 +396,68 @@ function App() {
     await requestReply(text, tempId)
   }
 
+  // 엑셀 보고서를 고르면 실행된다. 파일 이름 말풍선을 먼저 추가하고, 검사를 통과하면 서버에 올려 분석 답변을 받는다.
+  const handleUploadReport = async (file: File) => {
+    if (isLoading || isClearing) return
+
+    const tempId = Date.now()
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, role: 'user', text: `📎 ${file.name}`, diagnosis: null, report: null },
+    ])
+
+    // 파일 종류·크기가 맞지 않으면 서버에 보내지 않고 안내 문구만 보여 줌
+    const invalidText = validateReportFile(file)
+    if (invalidText) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: invalidText,
+          isError: true,
+          noRetry: true,
+          diagnosis: null,
+        },
+      ])
+      return
+    }
+
+    setIsLoading(true)
+
+    try {
+      const { userMessage, assistantMessage } = await postReport(file)
+      setMessages((prev) => [
+        ...prev.map((message) => (message.id === tempId ? userMessage : message)),
+        assistantMessage,
+      ])
+    } catch (error) {
+      let errorText = UPLOAD_FAILED_MESSAGE
+
+      if (error instanceof SessionExpiredError) {
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+        errorText = '로그인이 만료됐어요. 다시 로그인한 뒤 파일을 다시 올려 주세요.'
+      } else if (error instanceof ReportUploadError) {
+        errorText = error.message
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: errorText,
+          isError: true,
+          noRetry: true,
+          diagnosis: null,
+        },
+      ])
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   // 다시 시도 버튼을 누르면 실패한 질문을 서버에 다시 요청
   const handleRetry = async (errorId: number) => {
     const errorIndex = messages.findIndex((message) => message.id === errorId)
@@ -460,7 +528,7 @@ function App() {
                 onRecordClick={handleOpenRecordModal}
               />
             )}
-            <ChatInput onSend={handleSend} isLoading={isLoading || isClearing} />
+            <ChatInput onSend={handleSend} onUploadReport={handleUploadReport} isLoading={isLoading || isClearing} />
           </div>
         )}
         {authStatus === 'loggedOut' && (

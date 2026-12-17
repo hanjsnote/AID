@@ -83,7 +83,7 @@ function MessageList(props: MessageListProps) {
   return (                                   // ← 컴포넌트의 return (1)
     <div className="chat-messages" ref={listRef}>
       {messages.map((message, index) => {
-        const showRetry = message.isError && index === messages.length - 1
+        const showRetry = message.isError && !message.noRetry && index === messages.length - 1
         const diagnosis = message.role === 'assistant' ? message.diagnosis : null
 
         return (                             // ← map 안의 return (2)

@@ -542,6 +542,31 @@ body {
   cursor: pointer;
 }
 
+/* 보고서 올리기 [+] 버튼: 흰 배경에 테두리만 있는 변형 */
+.icon-button.upload-button {
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #dddddd;
+}
+
+/* 요청 중임을 알리는 작은 회전 표시 */
+.spinner {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #cccccc;
+  border-top-color: #000000;
+  animation: spin 0.8s linear infinite;
+}
+
+/* 스피너를 한 바퀴 돌리는 동작 */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* 마우스를 올리면 살짝 흐리게 */
 .icon-button:hover {
   opacity: 0.85;
