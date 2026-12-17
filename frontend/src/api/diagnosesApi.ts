@@ -6,6 +6,14 @@ import { SessionExpiredError } from './authApi'
 // 원인을 알 수 없는 실패일 때 보여 줄 문구
 const RECORD_FAILED_MESSAGE = '실행 목록에 추가하지 못했어요. 잠시 후 다시 시도해 주세요.'
 
+// 이미 실행 목록에 있는 진단이라는 409 응답을 나타내는 에러 (화면에서는 성공과 같게 다룸)
+export class AlreadyRecordedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AlreadyRecordedError'
+  }
+}
+
 // 실행 목록을 불러오지 못했을 때 보여 줄 문구
 const LOAD_FAILED_MESSAGE = '실행 목록을 불러오지 못했어요.'
 
@@ -108,8 +116,16 @@ export async function recordDiagnosis(diagnosisId: number): Promise<void> {
     throw new SessionExpiredError()
   }
 
-  // 404·409는 서버가 알려 준 이유를 그대로 보여 줌
-  if (response.status === 404 || response.status === 409) {
+  // 409는 이미 실행 목록에 있다는 뜻이라 전용 에러로 알림
+  if (response.status === 409) {
+    const data = await response.json().catch(() => null)
+    throw new AlreadyRecordedError(
+      typeof data?.detail === 'string' ? data.detail : RECORD_FAILED_MESSAGE,
+    )
+  }
+
+  // 404는 서버가 알려 준 이유를 그대로 보여 줌
+  if (response.status === 404) {
     const data = await response.json().catch(() => null)
     if (typeof data?.detail === 'string') {
       throw new Error(data.detail)
