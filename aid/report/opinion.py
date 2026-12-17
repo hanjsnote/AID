@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import re
@@ -555,3 +556,62 @@ def generate_opinions(materials: OpinionMaterials) -> OpinionResult | None:
         logger.warning("AI 의견 GPT 답 검사 실패: %s", error)
 
         return None
+
+
+def attach_opinions(
+    payload: dict, materials: OpinionMaterials, result: OpinionResult | None
+) -> dict:
+    """보고서 payload에 AI 의견(aiOpinion)과 담당자 의견 정리(managerNote)를 붙인 새 dict를 돌려준다.
+    원래 payload는 바꾸지 않는다. 재료가 없으면 none, GPT가 실패했으면(result가 None) failed,
+    성공이면 ok다. 실패해도 담당자 의견 원문은 그대로 남긴다."""
+
+    new_payload = copy.deepcopy(payload)
+
+    if not materials.items:
+        ai_opinion = {"status": "none", "items": []}
+    elif result is None:
+        ai_opinion = {"status": "failed", "items": []}
+    else:
+        by_table = {op.table_index: op for op in result.opinions}
+        ai_opinion = {
+            "status": "ok",
+            "items": [
+                {
+                    "tableTitle": selection.table_title,
+                    "periodLabel": selection.period_label,
+                    "basis": selection.basis,
+                    "lines": list(by_table[index].lines),
+                }
+                for index, selection in enumerate(materials.items)
+            ],
+        }
+
+    if not materials.notes:
+        manager_note = {"status": "none", "notes": []}
+    elif result is None:
+        manager_note = {
+            "status": "failed",
+            "notes": [
+                {"title": note.title, "summary": None, "original": note.text}
+                for note in materials.notes
+            ],
+        }
+    else:
+        by_note = {s.note_index: s for s in result.note_summaries}
+        manager_note = {
+            "status": "ok",
+            "notes": [
+                {
+                    "title": note.title,
+                    "summary": list(by_note[index].lines),
+                    "original": note.text,
+                }
+                for index, note in enumerate(materials.notes)
+            ],
+        }
+
+    new_payload["counts"]["aiOpinion"] = len(ai_opinion["items"])
+    new_payload["aiOpinion"] = ai_opinion
+    new_payload["managerNote"] = manager_note
+
+    return new_payload

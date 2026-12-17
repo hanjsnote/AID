@@ -8,6 +8,12 @@ from datetime import date
 from dotenv import load_dotenv
 
 from aid.report.compute import UnitMetrics, UnitSkipped, analyze_report
+from aid.report.opinion import (
+    OpinionMaterials,
+    OpinionResult,
+    collect_materials,
+    generate_opinions,
+)
 from aid.report.reader import ReportReadError, read_workbook
 from aid.report.structure import (
     STRUCTURE_REASONING,
@@ -37,6 +43,49 @@ def print_unit(unit: UnitMetrics | UnitSkipped) -> None:
 
     print(f"  안내: {list(unit.notices)}")
     print(f"  검증: {unit.verification}")
+
+
+def print_materials(materials: OpinionMaterials) -> None:
+    """AI 의견 재료(표마다 고른 항목, 의견 칸 글 앞 200자)를 화면에 보여 준다."""
+
+    print("== AI 의견 재료 ==")
+
+    for index, selection in enumerate(materials.items):
+        print(f"- [표 {index}] {selection.table_title} / {selection.period_label}")
+        print(f"  기준: {selection.basis}")
+
+        for label, rows in (("top", selection.top), ("bottom", selection.bottom)):
+            for row in rows:
+                print(f"  {label}: {row.name} {row.values}")
+
+    for index, note in enumerate(materials.notes):
+        print(f"- [의견 칸 {index}] {note.title}: {note.text[:200]}")
+
+
+def print_opinion_result(
+    materials: OpinionMaterials, result: OpinionResult | None
+) -> None:
+    """GPT가 만든 AI 의견 결과를 보여 준다. 실패(None)나 재료 없음도 구분해 알려 준다."""
+
+    print("== AI 의견 결과 ==")
+
+    if not materials.has_material:
+        print("재료 없음 - 호출 안 함")
+        return
+
+    if result is None:
+        print("GPT 실패")
+        return
+
+    for opinion in result.opinions:
+        print(f"- [표 {opinion.table_index}]")
+        for line in opinion.lines:
+            print(f"  {line}")
+
+    for summary in result.note_summaries:
+        print(f"- [의견 칸 {summary.note_index}]")
+        for line in summary.lines:
+            print(f"  {line}")
 
 
 def main() -> None:
@@ -72,6 +121,10 @@ def main() -> None:
 
     for unit in analyze_report(report_map, workbook, date.today()):
         print_unit(unit)
+
+    materials = collect_materials(report_map, workbook)
+    print_materials(materials)
+    print_opinion_result(materials, generate_opinions(materials))
 
 
 if __name__ == "__main__":

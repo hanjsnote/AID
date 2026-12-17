@@ -16,7 +16,10 @@ from aid.report.opinion import (
     ItemSelection,
     NoteText,
     OpinionMaterials,
+    NoteSummary,
     OpinionResult,
+    TableOpinion,
+    attach_opinions,
     build_opinion_input,
     collect_materials,
     generate_opinions,
@@ -597,3 +600,86 @@ def test_generate_opinions_none_on_invalid_result(monkeypatch):
 
     assert generate_opinions(make_materials(tables=2, notes=1)) is None
     assert len(client.requests) == 1
+
+
+def make_base_payload():
+    """attach_opinions 테스트용 최소 payload를 만든다."""
+
+    return {"version": 1, "counts": {"diagnosed": 1, "noMatch": 0, "skipped": 0}, "cards": []}
+
+
+def make_ok_result():
+    """표 1개·의견 칸 1개에 맞는 OpinionResult를 만든다."""
+
+    return OpinionResult(
+        opinions=(TableOpinion(0, ("의견1", "의견2")),),
+        note_summaries=(NoteSummary(0, ("정리1",)),),
+    )
+
+
+# 표 1·칸 1과 결과를 넣으면 aiOpinion·managerNote가 ok로 채워지고 counts.aiOpinion이 1인지 확인
+def test_attach_opinions_ok():
+    result = attach_opinions(
+        make_base_payload(), make_materials(tables=1, notes=1), make_ok_result()
+    )
+
+    assert result["aiOpinion"] == {
+        "status": "ok",
+        "items": [
+            {
+                "tableTitle": "표0",
+                "periodLabel": "12월 1주",
+                "basis": "CTR 기준 항목 2개 전부",
+                "lines": ["의견1", "의견2"],
+            }
+        ],
+    }
+    assert result["managerNote"] == {
+        "status": "ok",
+        "notes": [{"title": "칸0", "summary": ["정리1"], "original": "글0"}],
+    }
+    assert result["counts"]["aiOpinion"] == 1
+    assert list(result)[-2:] == ["aiOpinion", "managerNote"]
+
+
+# 재료가 없고 결과가 빈 값이면 두 구역 모두 none이고 목록이 비며 counts.aiOpinion이 0인지 확인
+def test_attach_opinions_none_without_material():
+    result = attach_opinions(
+        make_base_payload(), make_materials(tables=0, notes=0), OpinionResult((), ())
+    )
+
+    assert result["aiOpinion"] == {"status": "none", "items": []}
+    assert result["managerNote"] == {"status": "none", "notes": []}
+    assert result["counts"]["aiOpinion"] == 0
+
+
+# 재료가 있는데 결과가 None이면 failed가 되고, 의견 칸은 summary None에 원문이 남는지 확인
+def test_attach_opinions_failed_keeps_original():
+    result = attach_opinions(make_base_payload(), make_materials(tables=1, notes=1), None)
+
+    assert result["aiOpinion"] == {"status": "failed", "items": []}
+    assert result["managerNote"] == {
+        "status": "failed",
+        "notes": [{"title": "칸0", "summary": None, "original": "글0"}],
+    }
+    assert result["counts"]["aiOpinion"] == 0
+
+
+# 호출한 뒤에도 원래 payload에는 aiOpinion 키가 없고 counts가 그대로인지 확인
+def test_attach_opinions_does_not_modify_input():
+    payload = make_base_payload()
+
+    attach_opinions(payload, make_materials(tables=1, notes=1), make_ok_result())
+
+    assert "aiOpinion" not in payload
+    assert "managerNote" not in payload
+    assert payload["counts"] == {"diagnosed": 1, "noMatch": 0, "skipped": 0}
+
+
+# json으로 바꿨다 되돌려도 같은 값이라 tuple이 섞여 있지 않은지 확인
+def test_attach_opinions_json_roundtrip():
+    result = attach_opinions(
+        make_base_payload(), make_materials(tables=1, notes=1), make_ok_result()
+    )
+
+    assert json.loads(json.dumps(result, ensure_ascii=False)) == result
