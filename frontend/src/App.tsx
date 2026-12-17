@@ -130,8 +130,8 @@ function App() {
   // 채팅 화면을 떠날 때 저장한 스크롤 위치
   const savedScrollRef = useRef<SavedScroll | null>(null)
 
-  // 채팅으로 가서 보여 줄 메시지 id (없으면 null)
-  const openTargetRef = useRef<number | null>(null)
+  // 채팅으로 가서 보여 줄 메시지 id와 진단 id (없으면 null)
+  const openTargetRef = useRef<{ messageId: number; diagnosisId: number } | null>(null)
 
   // 화면이 바뀐 뒤 남은 이동 대상을 비움 (대화 목록이 그려지면 그쪽이 먼저 씀)
   useLayoutEffect(() => {
@@ -199,9 +199,9 @@ function App() {
     setView(next)
   }
 
-  // 보여 줄 메시지를 기억하고 채팅 화면으로 이동
-  const handleOpenMessage = (messageId: number) => {
-    openTargetRef.current = messageId
+  // 보여 줄 메시지와 진단 id를 기억하고 채팅 화면으로 이동
+  const handleOpenMessage = (messageId: number, diagnosisId: number) => {
+    openTargetRef.current = { messageId, diagnosisId }
     handleNavigate('chat')
   }
 

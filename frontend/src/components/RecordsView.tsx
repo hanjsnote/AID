@@ -84,8 +84,8 @@ type RecordsViewProps = {
   isMaster: boolean
   // 로그인이 만료됐을 때 부름 (렌더마다 바뀌지 않는 함수여야 함)
   onSessionExpired: () => void
-  // 카드의 대화 보기를 눌렀을 때 그 메시지 id를 넘김
-  onOpenMessage: (messageId: number) => void
+  // 카드의 대화 보기를 눌렀을 때 그 메시지 id와 진단 id를 넘김
+  onOpenMessage: (messageId: number, diagnosisId: number) => void
   // 목록에서 빼기에 성공했을 때 그 진단 id를 넘김
   onRecordRemoved: (diagnosisId: number) => void
 }

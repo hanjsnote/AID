@@ -292,6 +292,17 @@ body {
   margin: 0;
 }
 
+/* 실행 목록 카드의 보고서 출처 태그: 회색 배경의 작은 알약 */
+.record-source-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eeeeee;
+  color: #666666;
+  font-size: 11px;
+}
+
 /* (비활성), (패턴표에 없음) 회색 글자 */
 .record-muted {
   color: #999999;
@@ -809,6 +820,13 @@ body {
   background: #000000;
 }
 
+/* 채팅 진단 번호: 회색 작은 글자 */
+.diagnosis-id {
+  margin-right: 6px;
+  color: #888888;
+  font-size: 12px;
+}
+
 /* 진단 답변 말풍선 아래 줄 (왼쪽 정렬) */
 .record-area {
   margin-top: 6px;
@@ -910,6 +928,18 @@ body {
   border: 1px solid #e5e5e5;
   border-radius: 12px;
   background: #ffffff;
+  scroll-margin-top: 12px;
+}
+
+/* 대화 보기로 찾아온 보고서 카드: 옅은 배경색이 2초 동안 서서히 사라짐 */
+.report-card-highlight {
+  animation: message-highlight 2s ease-in;
+}
+
+/* 카드 제목의 진단 번호: 회색, 보통 굵기 */
+.report-card-id {
+  color: #888888;
+  font-weight: 400;
 }
 
 /* 카드 제목 줄 */

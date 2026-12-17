@@ -7,6 +7,10 @@ type ReportResultProps = {
   report: ReportPayload
   // 실행 목록에 추가 버튼을 누르면 진단 id를 부모에 전달
   onRecordClick: (diagnosisId: number) => void
+  // 대화 보기로 찾아와 잠깐 강조할 카드의 진단 id (없으면 null)
+  highlightDiagnosisId: number | null
+  // 강조 애니메이션이 끝나면 부모에 알림
+  onHighlightEnd: () => void
 }
 
 // 원값 표 한 줄의 방향 칸: 글자와 색 클래스를 정함
@@ -49,13 +53,18 @@ function ReportTable({ card }: { card: ReportCard }) {
   )
 }
 
-// 카드 하나: 제목, 진단 내용, 원값 표, 안내 줄, 근거 줄, 실행 목록 버튼
+// 카드 하나: 제목(진단 번호 포함), 진단 내용, 원값 표, 안내 줄, 근거 줄, 실행 목록 버튼
+// 진단 번호가 있는 카드만 data-diagnosis-id를 달고, 강조 대상이면 잠깐 배경을 강조함
 function ReportCardView({
   card,
   onRecordClick,
+  highlightDiagnosisId,
+  onHighlightEnd,
 }: {
   card: ReportCard
   onRecordClick: (diagnosisId: number) => void
+  highlightDiagnosisId: number | null
+  onHighlightEnd: () => void
 }) {
   const pattern = card.pattern
   const fields = pattern
@@ -67,11 +76,21 @@ function ReportCardView({
       ].filter((field) => field.text)
     : []
   const hasComputed = card.rows.some((row) => row.computed)
+  const isHighlighted = card.diagnosisId !== null && card.diagnosisId === highlightDiagnosisId
 
   return (
-    <div className="report-card">
+    <div
+      className={isHighlighted ? 'report-card report-card-highlight' : 'report-card'}
+      data-diagnosis-id={card.diagnosisId ?? undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) onHighlightEnd()
+      }}
+    >
       <div className="report-card-head">
         <span className="report-card-name">{card.unitName}</span>
+        {card.diagnosisId !== null && (
+          <span className="report-card-id"> #{card.diagnosisId}</span>
+        )}
         {card.patternId !== null && (
           <span className="report-card-pattern"> · 패턴 {card.patternId}</span>
         )}
@@ -128,7 +147,12 @@ function ReportCardView({
 }
 
 // 보고서 분석 결과 전체: 머리, 건수 3칸, 구역별 카드 목록
-function ReportResult({ report, onRecordClick }: ReportResultProps) {
+function ReportResult({
+  report,
+  onRecordClick,
+  highlightDiagnosisId,
+  onHighlightEnd,
+}: ReportResultProps) {
   const diagnosed = report.cards.filter((card) => card.kind === 'diagnosed')
   const noMatch = report.cards.filter((card) => card.kind === 'noMatch')
   const subtitle = (report.reportTitle ?? report.fileName) + (report.period ? ` · ${report.period}` : '')
@@ -164,7 +188,13 @@ function ReportResult({ report, onRecordClick }: ReportResultProps) {
         <div className="report-section">
           <div className="report-section-title">패턴 진단</div>
           {diagnosed.map((card, index) => (
-            <ReportCardView key={`d${index}`} card={card} onRecordClick={onRecordClick} />
+            <ReportCardView
+              key={`d${index}`}
+              card={card}
+              onRecordClick={onRecordClick}
+              highlightDiagnosisId={highlightDiagnosisId}
+              onHighlightEnd={onHighlightEnd}
+            />
           ))}
         </div>
       )}
@@ -173,7 +203,13 @@ function ReportResult({ report, onRecordClick }: ReportResultProps) {
         <div className="report-section">
           <div className="report-section-title">패턴표에 없는 조합</div>
           {noMatch.map((card, index) => (
-            <ReportCardView key={`n${index}`} card={card} onRecordClick={onRecordClick} />
+            <ReportCardView
+              key={`n${index}`}
+              card={card}
+              onRecordClick={onRecordClick}
+              highlightDiagnosisId={highlightDiagnosisId}
+              onHighlightEnd={onHighlightEnd}
+            />
           ))}
         </div>
       )}

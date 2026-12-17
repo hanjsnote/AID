@@ -17,8 +17,8 @@ type MessageListProps = {
   listRef: RefObject<HTMLDivElement | null>
   // 저장해 둔 스크롤 위치 (복원에 쓰고 나면 비움)
   savedScrollRef: RefObject<SavedScroll | null>
-  // 가운데에 보여 줄 메시지 id (쓰고 나면 비움)
-  openTargetRef: RefObject<number | null>
+  // 가운데에 보여 줄 메시지 id와 진단 id (쓰고 나면 비움)
+  openTargetRef: RefObject<{ messageId: number; diagnosisId: number } | null>
   // 다시 시도 버튼을 누르면 실패 안내 메시지의 id를 부모 컴포넌트에 전달
   onRetry: (errorId: number) => void
   // 실행 목록에 추가 버튼을 누르면 진단 id를 부모 컴포넌트에 전달
@@ -34,6 +34,9 @@ function MessageList(props: MessageListProps) {
   // 잠깐 강조 표시 중인 메시지 id (없으면 null)
   const [highlightId, setHighlightId] = useState<number | null>(null)
 
+  // 잠깐 강조 표시 중인 보고서 카드의 진단 id (없으면 null)
+  const [highlightDiagnosisId, setHighlightDiagnosisId] = useState<number | null>(null)
+
   // 저장한 위치 복원이나 지정한 메시지 이동을 했을 때의 맨 아래 메시지 id
   const restoredIdRef = useRef<number | undefined>(undefined)
 
@@ -41,25 +44,36 @@ function MessageList(props: MessageListProps) {
   const lastMessageId = messages[messages.length - 1]?.id
 
   // 화면에 그려지기 전에 스크롤 위치를 정함.
-  // 지정한 메시지가 있으면 그 메시지로, 떠난 뒤 새 메시지가 없으면 저장한 위치로,
+  // 지정한 진단(없으면 지정한 메시지)이 있으면 그 자리로, 떠난 뒤 새 메시지가 없으면 저장한 위치로,
   // 그 밖에는 맨 아래로 (실행 목록 표시만 바뀔 때는 그대로)
   useLayoutEffect(() => {
     const saved = savedScrollRef.current
     savedScrollRef.current = null
-    const targetId = openTargetRef.current
+    const target = openTargetRef.current
     openTargetRef.current = null
 
     const list = listRef.current
-    if (targetId !== null && list) {
-      const bubble = list.querySelector<HTMLElement>(
-        `[data-message-id="${targetId}"] .chat-message-bubble`,
-      )
+    if (target !== null && list) {
+      // 진단 id로 채팅 진단 메시지나 보고서 카드를 먼저 찾고, 없으면 메시지 id의 말풍선을 찾음
+      const holder = list.querySelector<HTMLElement>(`[data-diagnosis-id="${target.diagnosisId}"]`)
+      const isCard = holder?.classList.contains('report-card') ?? false
+      const el = holder
+        ? isCard
+          ? holder
+          : holder.querySelector<HTMLElement>('.chat-message-bubble')
+        : list.querySelector<HTMLElement>(
+            `[data-message-id="${target.messageId}"] .chat-message-bubble`,
+          )
 
-      if (bubble) {
+      if (el) {
         // 화면보다 긴 답변은 첫 줄이 보이도록 위에 맞춤
-        const block = bubble.offsetHeight < list.clientHeight ? 'center' : 'start'
-        bubble.scrollIntoView({ block })
-        setHighlightId(targetId)
+        const block = el.offsetHeight < list.clientHeight ? 'center' : 'start'
+        el.scrollIntoView({ block })
+        if (isCard) {
+          setHighlightDiagnosisId(target.diagnosisId)
+        } else {
+          setHighlightId(target.messageId)
+        }
       } else {
         list.scrollTop = list.scrollHeight
       }
@@ -95,7 +109,12 @@ function MessageList(props: MessageListProps) {
               className="chat-message chat-message-assistant chat-message-report"
               data-message-id={message.id}
             >
-              <ReportResult report={message.report} onRecordClick={props.onRecordClick} />
+              <ReportResult
+                report={message.report}
+                onRecordClick={props.onRecordClick}
+                highlightDiagnosisId={highlightDiagnosisId}
+                onHighlightEnd={() => setHighlightDiagnosisId(null)}
+              />
             </div>
           )
         }
@@ -105,6 +124,7 @@ function MessageList(props: MessageListProps) {
             key={message.id}
             className={`chat-message chat-message-${message.role}`}
             data-message-id={message.isError ? undefined : message.id}
+            data-diagnosis-id={diagnosis ? diagnosis.id : undefined}
           >
             <div
               className={
@@ -127,6 +147,7 @@ function MessageList(props: MessageListProps) {
             </div>
             {diagnosis && (
               <div className="record-area">
+                <span className="diagnosis-id">#{diagnosis.id}</span>
                 {diagnosis.recorded ? (
                   <span className="record-done">실행 목록에 있음 ✓</span>
                 ) : (
