@@ -4,7 +4,7 @@ import pytest
 
 from sqlalchemy import select
 
-from aid.db.models import Diagnosis, Feedback, Message, User, now_utc
+from aid.db.models import Diagnosis, Feedback, Message, ReportAnalysis, User, now_utc
 
 # 진단을 실행 목록에 추가하고 빼는 API(/api/diagnoses/{id}/record),
 # 효과를 선택하고 되돌리는 API(/api/diagnoses/{id}/feedback),
@@ -23,13 +23,13 @@ def get_user(db_session, username):
     return db_session.scalar(select(User).where(User.username == username))
 
 
-def add_diagnosis(db_session, user, recorded=False):
-    """사용자의 진단을 저장하고 돌려줌 (recorded=True면 실행 목록에 있는 상태)"""
+def add_diagnosis(db_session, user, recorded=False, source="chat"):
+    """사용자의 진단을 저장하고 돌려줌 (recorded=True면 실행 목록에 있는 상태, source는 진단 출처)"""
     diagnosis = Diagnosis(
         user_id=user.id,
         pattern_id=PATTERN_ID,
         directions={},
-        source="chat",
+        source=source,
         recorded_at=now_utc() if recorded else None,
     )
     db_session.add(diagnosis)
@@ -522,7 +522,80 @@ def test_list_row_fields(logged_in_client, db_session, tester, fake_patterns):
         "diagnosisType": "테스트 진단 유형",
         "feedback": None,
         "messageId": message.id,
+        "source": "chat",
+        "unitName": None,
     }
+
+
+def add_report_analysis(db_session, message, cards):
+    """보고서 결과 메시지에 카드 목록을 가진 보고서 분석 결과를 저장함"""
+    db_session.add(
+        ReportAnalysis(
+            user_id=message.user_id,
+            message_id=message.id,
+            file_name="report.xlsx",
+            payload={"cards": cards},
+        )
+    )
+    db_session.commit()
+
+
+# 보고서 진단 1개와 카드 2장(하나는 진단 없음)을 넣고 행에 출처와 카드 단위 이름이 붙는지 확인
+def test_list_report_row_has_unit_name(logged_in_client, db_session, tester, fake_patterns):
+    diagnosis = add_diagnosis(db_session, tester, recorded=True, source="report")
+    message = add_message(db_session, diagnosis)
+    add_report_analysis(
+        db_session,
+        message,
+        [
+            {"diagnosisId": diagnosis.id, "unitName": "매체A"},
+            {"diagnosisId": None, "unitName": "전체"},
+        ],
+    )
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["source"] == "report"
+    assert row["unitName"] == "매체A"
+
+
+# 같은 보고서 메시지에 진단 2개와 카드 2장을 넣고 각 행이 자기 카드 이름을 받는지 확인
+def test_list_report_rows_map_each_card(logged_in_client, db_session, tester, fake_patterns):
+    first = add_diagnosis(db_session, tester, recorded=True, source="report")
+    second = add_diagnosis(db_session, tester, recorded=True, source="report")
+    message = add_message(db_session, first)
+    second.message_id = message.id
+    db_session.commit()
+    add_report_analysis(
+        db_session,
+        message,
+        [
+            {"diagnosisId": first.id, "unitName": "매체A"},
+            {"diagnosisId": second.id, "unitName": "매체B"},
+        ],
+    )
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    names = {row["id"]: row["unitName"] for row in response.json()}
+    assert names == {first.id: "매체A", second.id: "매체B"}
+
+
+# 메시지 연결이 끊기고 보고서 분석 결과도 없는 보고서 진단은 단위 이름이 null인지 확인
+def test_list_report_row_unit_name_null_without_analysis(
+    logged_in_client, db_session, tester, fake_patterns
+):
+    add_diagnosis(db_session, tester, recorded=True, source="report")
+
+    response = logged_in_client.get(LIST_URL)
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert row["source"] == "report"
+    assert row["unitName"] is None
 
 
 # 마스터가 누른 피드백을 넣고 결과·누른 사람·시간이 나오는지 확인

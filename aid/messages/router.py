@@ -1,19 +1,20 @@
 import logging
 
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from openai import OpenAIError
 from pydantic import BaseModel, StringConstraints
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
-from aid.db.models import Diagnosis, Message, User
+from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
+from aid.report.compose import with_recorded
 
 # 로그인한 사용자의 대화를 불러오고, 저장하고, 지우는 API를 모아 둔 파일
 
@@ -46,6 +47,7 @@ class MessageOut(BaseModel):
     content: str
     createdAt: datetime
     diagnosis: MessageDiagnosisOut | None
+    report: dict[str, Any] | None = None
 
 
 class PostMessageResponse(BaseModel):
@@ -55,9 +57,13 @@ class PostMessageResponse(BaseModel):
     assistantMessage: MessageOut
 
 
-def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> MessageOut:
+def to_message_out(
+    message: Message,
+    diagnosis: Diagnosis | None = None,
+    report: dict[str, Any] | None = None,
+) -> MessageOut:
     """DB의 메시지를 응답 모양으로 바꿈 (시각에 timezone이 없으면 UTC를 붙임)
-    연결된 진단이 있으면 진단 id와 추가 여부도 담음"""
+    연결된 진단이 있으면 진단 id와 추가 여부도, 보고서 결과 카드(report)가 있으면 그대로 담음"""
     created_at = message.created_at
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
@@ -74,6 +80,7 @@ def to_message_out(message: Message, diagnosis: Diagnosis | None = None) -> Mess
         content=message.content,
         createdAt=created_at,
         diagnosis=diagnosis_out,
+        report=report,
     )
 
 
@@ -93,6 +100,12 @@ def build_history(
     diagnosed_ids = set(
         db.scalars(select(Diagnosis.message_id).where(Diagnosis.message_id.in_(assistant_ids)))
     )
+    # 보고서 결과 답변은 진단이 0건이어도 끝 지점
+    report_ids = set(
+        db.scalars(
+            select(ReportAnalysis.message_id).where(ReportAnalysis.message_id.in_(assistant_ids))
+        )
+    )
 
     history = []
     extraction_start = 0
@@ -104,7 +117,9 @@ def build_history(
 
         # 진단 결과 답변이면 그 진단은 끝났으므로, 추출용 기록은 그다음부터 시작
         if message.role == "assistant" and (
-            message.id in diagnosed_ids or content.startswith(NO_MATCH_MESSAGE)
+            message.id in diagnosed_ids
+            or message.id in report_ids
+            or content.startswith(NO_MATCH_MESSAGE)
         ):
             extraction_start = len(history)
 
@@ -112,19 +127,67 @@ def build_history(
     return history, history[extraction_start:]
 
 
+def recorded_diagnosis_ids(db: Session, payloads: list[dict]) -> set[int]:
+    """보고서 카드들이 가리키는 진단 중 실행 목록에 추가된 것의 id 집합을 돌려줌 (쿼리 1번)"""
+    diagnosis_ids = [
+        card["diagnosisId"]
+        for payload in payloads
+        for card in payload["cards"]
+        if card["diagnosisId"] is not None
+    ]
+    if not diagnosis_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(Diagnosis.id).where(
+                Diagnosis.id.in_(diagnosis_ids), Diagnosis.recorded_at.is_not(None)
+            )
+        )
+    )
+
+
 @router.get("")
 def get_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[MessageOut]:
-    """내 대화 전체를 오래된 순으로 돌려줌"""
+    """내 대화 전체를 오래된 순으로 돌려줌
+    채팅 진단만 diagnosis로 붙이고, 보고서 메시지에는 카드 묶음(report)을 붙임"""
+    # 보고서 진단은 한 메시지에 여러 개라 조인에서 빼야 메시지가 반복되지 않음
     rows = db.execute(
         select(Message, Diagnosis)
-        .outerjoin(Diagnosis, Diagnosis.message_id == Message.id)
+        .outerjoin(
+            Diagnosis,
+            and_(Diagnosis.message_id == Message.id, Diagnosis.source == "chat"),
+        )
         .where(Message.user_id == current_user.id)
         .order_by(Message.created_at, Message.id)
-    )
-    return [to_message_out(message, diagnosis) for message, diagnosis in rows]
+    ).all()
+    if not rows:
+        return []
+
+    message_ids = [message.id for message, _ in rows]
+    payloads = {
+        message_id: payload
+        for message_id, payload in db.execute(
+            select(ReportAnalysis.message_id, ReportAnalysis.payload).where(
+                ReportAnalysis.message_id.in_(message_ids)
+            )
+        )
+    }
+
+    recorded_ids = recorded_diagnosis_ids(db, list(payloads.values()))
+
+    return [
+        to_message_out(
+            message,
+            diagnosis,
+            report=with_recorded(payloads[message.id], recorded_ids)
+            if message.id in payloads
+            else None,
+        )
+        for message, diagnosis in rows
+    ]
 
 
 @router.post("", status_code=201)
@@ -174,7 +237,8 @@ def delete_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """내 대화 전체를 지움 (진단 기록은 남음)"""
+    """내 대화 전체와 보고서 분석 결과를 지움 (진단 기록은 남음)"""
+    db.execute(delete(ReportAnalysis).where(ReportAnalysis.user_id == current_user.id))
     db.execute(delete(Message).where(Message.user_id == current_user.id))
     db.commit()
     return Response(status_code=204)

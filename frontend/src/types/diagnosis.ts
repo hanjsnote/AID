@@ -23,6 +23,10 @@ export type DiagnosisRecord = {
   recordedAt: string
   // 효과를 아직 선택하지 않았으면 null
   feedback: DiagnosisFeedback | null
-  // 내 진단일 때만 대화 메시지 id가 옴
+  // 내 진단일 때만 대화 메시지 id가 옴 (대화를 지운 보고서 진단은 null)
   messageId: number | null
+  // 채팅 진단('chat')인지 보고서 분석 진단('report')인지
+  source: 'chat' | 'report'
+  // 보고서 진단의 단위(캠페인 등) 이름. 채팅 진단이거나 대화를 지웠으면 null
+  unitName: string | null
 }
