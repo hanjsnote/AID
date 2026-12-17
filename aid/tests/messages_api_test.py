@@ -8,6 +8,14 @@ from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.messages.router import build_history
 from aid.reply import DiagnosisResult, ReplyResult
+from aid.usage.limit import (
+    CHAT_POINTS,
+    LIMIT_MESSAGE,
+    LIMIT_POINTS,
+    UsageLimitError,
+    spend,
+    used_points,
+)
 
 # 대화 저장·불러오기·삭제 API(/api/messages)를 확인하는 테스트
 
@@ -178,6 +186,47 @@ def test_post_message_not_saved_when_reply_fails(logged_in_client, db_session, m
 
     assert response.status_code == 502
     assert all_messages(db_session) == []
+
+
+# 한도를 다 쓴 사용자의 질문은 429(안내 문구)이고 GPT 호출도 저장도 없는지 확인
+def test_post_message_429_when_usage_exceeded(
+    logged_in_client, db_session, received_histories, monkeypatch
+):
+    monkeypatch.setattr("aid.usage.limit.now", lambda: 1000.0)
+    spend(get_user(db_session, "tester").id, LIMIT_POINTS)
+
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 429
+    assert response.json()["detail"] == LIMIT_MESSAGE.format(minutes=60)
+    assert received_histories == []
+    assert all_messages(db_session) == []
+
+
+# 성공하면 5점이 차감되어, 이후 95점까지만 더 쓸 수 있는지 확인
+def test_post_message_spends_chat_points(logged_in_client, db_session):
+    user_id = get_user(db_session, "tester").id
+
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 201
+    assert used_points(user_id) == CHAT_POINTS
+    spend(user_id, LIMIT_POINTS - CHAT_POINTS)
+    with pytest.raises(UsageLimitError):
+        spend(user_id, 5)
+
+
+# GPT가 실패해 502여도 차감한 5점은 그대로인지 확인
+def test_post_message_502_keeps_points(logged_in_client, db_session, monkeypatch):
+    def fake_make_reply(history, extraction_history):
+        raise OpenAIError("fail")
+
+    monkeypatch.setattr("aid.messages.router.make_reply", fake_make_reply)
+
+    response = logged_in_client.post(URL, json={"content": "안녕"})
+
+    assert response.status_code == 502
+    assert used_points(get_user(db_session, "tester").id) == CHAT_POINTS
 
 
 # 다른 사용자 대화는 목록에 안 나오는지 확인

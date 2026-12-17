@@ -15,6 +15,7 @@ from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.chat_flow import NO_MATCH_MESSAGE
 from aid.reply import MAX_CONTENT_LENGTH, MAX_HISTORY, make_reply
 from aid.report.compose import with_recorded
+from aid.usage.limit import CHAT_POINTS, UsageLimitError, spend
 
 # 로그인한 사용자의 대화를 불러오고, 저장하고, 지우는 API를 모아 둔 파일
 
@@ -197,6 +198,11 @@ def post_message(
     db: Session = Depends(get_db),
 ) -> PostMessageResponse:
     """새 질문의 답변을 만들고, 성공하면 질문과 답변(진단이 있으면 진단도)을 함께 저장해 돌려줌"""
+    try:
+        spend(current_user.id, CHAT_POINTS)
+    except UsageLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error))
+
     history, extraction_history = build_history(db, current_user.id, body.content)
 
     try:
