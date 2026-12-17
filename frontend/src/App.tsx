@@ -6,7 +6,13 @@ import MessageList, { type SavedScroll } from './components/MessageList'
 import ChatInput from './components/ChatInput'
 import { deleteMessages, fetchMessages, postMessage } from './api/messagesApi'
 import { fetchMe, login, logout, LockedError, LoginFailedError, SessionExpiredError } from './api/authApi'
-import { recordDiagnosis } from './api/diagnosesApi'
+import { AlreadyRecordedError, recordDiagnosis } from './api/diagnosesApi'
+import {
+  postReport,
+  ReportUploadError,
+  UPLOAD_FAILED_MESSAGE,
+  validateReportFile,
+} from './api/reportsApi'
 import LoginForm from './components/LoginForm'
 import HeaderMenu from './components/HeaderMenu'
 import ConfirmModal from './components/ConfirmModal'
@@ -41,6 +47,36 @@ async function loadConversation(): Promise<{ messages: ChatMessage[]; loadFailed
     if (error instanceof SessionExpiredError) throw error
     return { messages: [], loadFailed: true }
   }
+}
+
+// 진단 id에 해당하는 채팅 진단·보고서 카드의 "실행 목록에 있음" 값을 바꾼 새 목록을 돌려줌 (해당 없는 메시지는 그대로 둠)
+function setRecordedInMessages(
+  messages: ChatMessage[],
+  diagnosisId: number,
+  recorded: boolean,
+): ChatMessage[] {
+  return messages.map((message) => {
+    let next = message
+
+    if (message.diagnosis?.id === diagnosisId) {
+      next = { ...next, diagnosis: { ...message.diagnosis, recorded } }
+    }
+
+    const report = message.report
+    if (report && report.cards.some((card) => card.diagnosisId === diagnosisId)) {
+      next = {
+        ...next,
+        report: {
+          ...report,
+          cards: report.cards.map((card) =>
+            card.diagnosisId === diagnosisId ? { ...card, recorded } : card,
+          ),
+        },
+      }
+    }
+
+    return next
+  })
 }
 
 function App() {
@@ -94,8 +130,8 @@ function App() {
   // 채팅 화면을 떠날 때 저장한 스크롤 위치
   const savedScrollRef = useRef<SavedScroll | null>(null)
 
-  // 채팅으로 가서 보여 줄 메시지 id (없으면 null)
-  const openTargetRef = useRef<number | null>(null)
+  // 채팅으로 가서 보여 줄 메시지 id와 진단 id (없으면 null)
+  const openTargetRef = useRef<{ messageId: number; diagnosisId: number } | null>(null)
 
   // 화면이 바뀐 뒤 남은 이동 대상을 비움 (대화 목록이 그려지면 그쪽이 먼저 씀)
   useLayoutEffect(() => {
@@ -163,9 +199,9 @@ function App() {
     setView(next)
   }
 
-  // 보여 줄 메시지를 기억하고 채팅 화면으로 이동
-  const handleOpenMessage = (messageId: number) => {
-    openTargetRef.current = messageId
+  // 보여 줄 메시지와 진단 id를 기억하고 채팅 화면으로 이동
+  const handleOpenMessage = (messageId: number, diagnosisId: number) => {
+    openTargetRef.current = { messageId, diagnosisId }
     handleNavigate('chat')
   }
 
@@ -321,16 +357,15 @@ function App() {
 
     try {
       await recordDiagnosis(targetId)
-      setMessages((prev) =>
-        prev.map((message) =>
-          message.diagnosis?.id === targetId
-            ? { ...message, diagnosis: { ...message.diagnosis, recorded: true } }
-            : message,
-        ),
-      )
+      setMessages((prev) => setRecordedInMessages(prev, targetId, true))
       setRecordTargetId(null)
     } catch (error) {
-      if (error instanceof SessionExpiredError) {
+      if (error instanceof AlreadyRecordedError) {
+        // 이미 실행 목록에 있으면 성공과 같게 처리
+        setMessages((prev) => setRecordedInMessages(prev, targetId, true))
+        setRecordTargetId(null)
+        setRecordError('')
+      } else if (error instanceof SessionExpiredError) {
         setRecordTargetId(null)
         setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
         setAuthStatus('loggedOut')
@@ -344,13 +379,7 @@ function App() {
 
   // 실행 목록에서 뺀 진단의 답변에 [실행 목록에 추가] 버튼이 다시 보이게 함
   const handleRecordRemoved = useCallback((diagnosisId: number) => {
-    setMessages((prev) =>
-      prev.map((message) =>
-        message.diagnosis?.id === diagnosisId
-          ? { ...message, diagnosis: { ...message.diagnosis, recorded: false } }
-          : message,
-      ),
-    )
+    setMessages((prev) => setRecordedInMessages(prev, diagnosisId, false))
   }, [])
 
   // 질문을 서버에 보냄. 성공하면 임시 질문을 저장된 질문으로 바꾸고 답변을 추가, 실패하면 안내 문구를 추가
@@ -388,6 +417,68 @@ function App() {
     const tempId = Date.now()
     setMessages((prev) => [...prev, { id: tempId, role: 'user', text, diagnosis: null }])
     await requestReply(text, tempId)
+  }
+
+  // 엑셀 보고서를 고르면 실행된다. 파일 이름 말풍선을 먼저 추가하고, 검사를 통과하면 서버에 올려 분석 답변을 받는다.
+  const handleUploadReport = async (file: File) => {
+    if (isLoading || isClearing) return
+
+    const tempId = Date.now()
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, role: 'user', text: `📎 ${file.name}`, diagnosis: null, report: null },
+    ])
+
+    // 파일 종류·크기가 맞지 않으면 서버에 보내지 않고 안내 문구만 보여 줌
+    const invalidText = validateReportFile(file)
+    if (invalidText) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: invalidText,
+          isError: true,
+          noRetry: true,
+          diagnosis: null,
+        },
+      ])
+      return
+    }
+
+    setIsLoading(true)
+
+    try {
+      const { userMessage, assistantMessage } = await postReport(file)
+      setMessages((prev) => [
+        ...prev.map((message) => (message.id === tempId ? userMessage : message)),
+        assistantMessage,
+      ])
+    } catch (error) {
+      let errorText = UPLOAD_FAILED_MESSAGE
+
+      if (error instanceof SessionExpiredError) {
+        setLoginError('로그인이 만료됐어요. 다시 로그인해 주세요.')
+        setAuthStatus('loggedOut')
+        errorText = '로그인이 만료됐어요. 다시 로그인한 뒤 파일을 다시 올려 주세요.'
+      } else if (error instanceof ReportUploadError) {
+        errorText = error.message
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: errorText,
+          isError: true,
+          noRetry: true,
+          diagnosis: null,
+        },
+      ])
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   // 다시 시도 버튼을 누르면 실패한 질문을 서버에 다시 요청
@@ -460,7 +551,7 @@ function App() {
                 onRecordClick={handleOpenRecordModal}
               />
             )}
-            <ChatInput onSend={handleSend} isLoading={isLoading || isClearing} />
+            <ChatInput onSend={handleSend} onUploadReport={handleUploadReport} isLoading={isLoading || isClearing} />
           </div>
         )}
         {authStatus === 'loggedOut' && (

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, aliased
 
 from aid.auth.session import get_current_user
 from aid.db.database import get_db
-from aid.db.models import Diagnosis, Feedback, User, now_utc
+from aid.db.models import Diagnosis, Feedback, ReportAnalysis, User, now_utc
 from aid.engine.pattern_engine import get_patterns
 
 # 진단을 실행 목록에 추가하고 빼는 API와, 효과를 선택하고 되돌리는 API,
@@ -48,6 +48,8 @@ class DiagnosisOut(BaseModel):
     recordedAt: datetime
     feedback: FeedbackOut | None
     messageId: int | None
+    source: str
+    unitName: str | None
 
 
 def as_utc(value: datetime) -> datetime:
@@ -100,8 +102,28 @@ def list_diagnoses(
 
     diagnosis_types = {pattern["pattern_id"]: pattern["diagnosis"] for pattern in get_patterns()}
 
+    rows = db.execute(statement).all()
+
+    # 보고서 진단은 보고서 카드에서 단위 이름을 찾아 옴 (보고서 진단이 있을 때만 1번 조회)
+    report_message_ids = {
+        row[0].message_id
+        for row in rows
+        if row[0].source == "report" and row[0].message_id is not None
+    }
+    unit_names = {}  # 진단 id -> 카드의 단위 이름
+    if report_message_ids:
+        analyses = db.execute(
+            select(ReportAnalysis.message_id, ReportAnalysis.payload).where(
+                ReportAnalysis.message_id.in_(report_message_ids)
+            )
+        )
+        for _, payload in analyses:
+            for card in payload.get("cards", []):
+                if isinstance(card.get("diagnosisId"), int):
+                    unit_names[card["diagnosisId"]] = card.get("unitName")
+
     result = []
-    for diagnosis, owner, selected, selected_by in db.execute(statement):
+    for diagnosis, owner, selected, selected_by in rows:
         is_mine = diagnosis.user_id == current_user.id
         feedback_out = None
         if selected is not None:
@@ -122,6 +144,8 @@ def list_diagnoses(
                 recordedAt=as_utc(diagnosis.recorded_at),
                 feedback=feedback_out,
                 messageId=diagnosis.message_id if is_mine else None,
+                source=diagnosis.source,
+                unitName=unit_names.get(diagnosis.id),
             )
         )
     return result

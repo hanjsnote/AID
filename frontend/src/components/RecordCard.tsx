@@ -26,11 +26,11 @@ type RecordCardProps = {
   isMaster: boolean
   // 버튼을 눌렀을 때 부름
   onAction: (action: RecordAction) => void
-  // 대화 보기를 눌렀을 때 그 답변의 메시지 id를 넘김
-  onOpenMessage: (messageId: number) => void
+  // 대화 보기를 눌렀을 때 그 답변의 메시지 id와 진단 id를 넘김
+  onOpenMessage: (messageId: number, diagnosisId: number) => void
 }
 
-// 날짜·아이디와 대화 보기, 패턴, 효과 버튼과 쓸 수 있는 글자 버튼을 보여 줌
+// 날짜·아이디와 대화 보기, 진단 번호·패턴(보고서 진단이면 출처 태그), 효과 버튼과 쓸 수 있는 글자 버튼을 보여 줌
 function RecordCard({ record, isMaster, onAction, onOpenMessage }: RecordCardProps) {
   const { feedback, messageId } = record
 
@@ -45,14 +45,19 @@ function RecordCard({ record, isMaster, onAction, onOpenMessage }: RecordCardPro
           <button
             type="button"
             className="record-text-button record-open-button"
-            onClick={() => onOpenMessage(messageId)}
+            onClick={() => onOpenMessage(messageId, record.id)}
           >
             대화 보기 →
           </button>
         )}
       </div>
       <p className="record-pattern">
-        {record.patternId} ·{' '}
+        {record.source === 'report' && (
+          <span className="record-source-tag">
+            {record.unitName ? `보고서 · ${record.unitName}` : '보고서'}
+          </span>
+        )}
+        #{record.id} · {record.patternId} ·{' '}
         {record.diagnosisType ?? <span className="record-muted">(패턴표에 없음)</span>}
       </p>
       <div className="record-feedback">
