@@ -4,7 +4,7 @@ import time
 
 # 사용자별 1시간 사용 점수(한도 100점)를 메모리에 세고, 넘으면 막는 파일
 
-LIMIT_POINTS = 10
+LIMIT_POINTS = 100
 WINDOW_SECONDS = 3600
 CHAT_POINTS = 5
 REPORT_POINTS = 10

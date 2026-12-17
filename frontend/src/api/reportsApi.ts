@@ -42,7 +42,7 @@ export async function postReport(
     throw new ReportUploadError(UPLOAD_FAILED_MESSAGE)
   }
 
-  if (response.status === 422) {
+  if (response.status === 422 || response.status === 429) {
     const detail = (data as { detail?: unknown } | null)?.detail
     if (typeof detail === 'string') throw new ReportUploadError(detail)
     throw new ReportUploadError(UPLOAD_FAILED_MESSAGE)
