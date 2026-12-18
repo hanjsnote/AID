@@ -53,11 +53,11 @@ function getModalContent({ action, record }: ModalTarget) {
       }
     case 'remove':
       return {
-        title: '목록에서 빼기',
+        title: '실행 목록에서 삭제',
         message: record.feedback
-          ? '이 진단을 실행 목록에서 뺄까요? 선택된 효과도 함께 삭제되고 인사이트 통계에서 빠집니다.'
-          : '이 진단을 실행 목록에서 뺄까요?',
-        confirmText: '빼기',
+          ? '이 진단을 실행 목록에서 삭제할까요? 선택된 효과도 함께 삭제되고 인사이트 통계에서 빠집니다.'
+          : '이 진단을 실행 목록에서 삭제할까요?',
+        confirmText: '삭제',
         confirmVariant: 'danger' as const,
       }
     case 'revert':
