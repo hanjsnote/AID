@@ -220,30 +220,7 @@ GPT는 "읽기"만, 판단·계산은 Python: GPT는 문장에서 지표 방향�
 <br><br>
 
 ## 프로젝트 구조
-AID/
-├── aid/
-│   ├── server.py            # FastAPI 앱, 라우터 등록, 정적 파일 제공
-│   ├── reply.py             # 채팅 답변 흐름(추출 → 판단 → 진단/대화)
-│   ├── auth/                # 로그인, 세션, 비밀번호, 시도 제한
-│   ├── messages/            # 채팅 API, 대화 기록 구성
-│   ├── report/              # 보고서 읽기(엑셀·PDF), 구조 해석, 계산, 카드, 의견
-│   ├── diagnoses/           # 실행 목록 · 효과 피드백 API
-│   ├── insights/            # 인사이트 통계 API
-│   ├── admin/               # 계정 관리 API
-│   ├── usage/               # 사용 한도
-│   ├── engine/              # 패턴엔진, 판단 흐름, 패턴표 암호화
-│   ├── llm/                 # 지표 추출, 일반 대화 GPT
-│   ├── db/                  # SQLAlchemy 설정, 모델
-│   ├── encrypted/           # 암호화된 패턴표
-│   ├── scripts/             # 마스터 계정 생성, 보고서 수동 확인
-│   └── tests/               # pytest
-├── frontend/
-│   └── src/
-│       ├── components/      # 채팅, 보고서 카드, 실행 목록, 통계, 계정 관리
-│       ├── api/             # API 호출
-│       └── types/
-├── CLAUDE.md                # 에이전트 작업 규칙
-└── requirements.txt
+<img width="853" height="693" alt="image" src="https://github.com/user-attachments/assets/c4e9e56e-9367-4051-8a70-6d67ea720fc4" />
 <br><br>
 
 ## 테스트
