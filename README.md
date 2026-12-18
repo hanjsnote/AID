@@ -123,9 +123,10 @@ AID는 광고 지표나 보고서를 입력하면 사전에 정리된 패턴표�
 
 **보고서 분석 결과**
 <img width="1237" height="878" alt="image" src="https://github.com/user-attachments/assets/4878543b-1cea-4912-a91d-1edf33f68db0" />
+**실행 목록**
 <img width="1158" height="838" alt="image" src="https://github.com/user-attachments/assets/a006cf3c-55a0-4240-b5c0-f71e1861a369" />
 
-**실행 목록**
+
 <img width="816" height="634" alt="image" src="https://github.com/user-attachments/assets/7e949ff1-9c15-4f7b-ae70-50e58843163b" />
 
 **인사이트 통계**
