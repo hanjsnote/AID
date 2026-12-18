@@ -40,6 +40,9 @@ YEAR_PATTERNS = (
     re.compile(r"(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일"),
 )
 
+# 미국식 날짜 형식 (월, 일, 연). 앞 숫자를 월로 본다
+MDY_PATTERNS = (re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})"),)
+
 # 연도가 없는 날짜 형식 (월, 일)
 NO_YEAR_PATTERNS = (
     re.compile(r"(\d{1,2})/(\d{1,2})"),
@@ -135,6 +138,13 @@ def _parse_date_text(text: str, today: date) -> date | None:
 
         if match:
             year, month, day = map(int, match.groups())
+            return _make_date(year, month, day)
+
+    for pattern in MDY_PATTERNS:
+        match = pattern.fullmatch(text)
+
+        if match:
+            month, day, year = map(int, match.groups())
             return _make_date(year, month, day)
 
     for pattern in NO_YEAR_PATTERNS:
