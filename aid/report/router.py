@@ -21,6 +21,7 @@ from aid.report.compose import (
 )
 from aid.report.compute import analyze_report
 from aid.report.opinion import attach_opinions, collect_materials, generate_opinions
+from aid.report.pdf_reader import read_pdf
 from aid.report.reader import TOO_LARGE_MESSAGE, ReportReadError, read_workbook
 from aid.report.structure import ReportStructureError, interpret_structure
 from aid.usage.limit import (
@@ -39,12 +40,12 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_FILE_NAME_LENGTH = 255
-UNSUPPORTED_FILE_MESSAGE = "엑셀(.xlsx) 파일만 올릴 수 있어요"
+UNSUPPORTED_FILE_MESSAGE = "엑셀(.xlsx)이나 PDF 파일만 올릴 수 있어요"
 AI_FAILED_MESSAGE = "AI 답변 생성 실패"
 TOO_MANY_CARDS_MESSAGE = "진단이 너무 많은 보고서라 결과를 보여 줄 수 없어요"
 
-# 확장자별 읽기 함수 (나중에 PDF를 더하려면 여기에 한 줄 추가)
-READERS = {".xlsx": read_workbook}
+# 확장자별 읽기 함수
+READERS = {".xlsx": read_workbook, ".pdf": read_pdf}
 
 # 한국 표준시 (Windows에는 tzdata가 없어 ZoneInfo 대신 고정 시차를 씀)
 KOREA_TZ = timezone(timedelta(hours=9))

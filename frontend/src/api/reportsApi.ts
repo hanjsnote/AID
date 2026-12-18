@@ -2,12 +2,12 @@ import type { ChatMessage } from '../types/chat'
 import { SessionExpiredError } from './authApi'
 import { toChatMessage } from './messagesApi'
 
-// 엑셀 보고서를 서버에 올리고 분석 결과를 받는 API 파일
+// 엑셀·PDF 보고서를 서버에 올리고 분석 결과를 받는 API 파일
 
 // 올릴 수 있는 파일 크기 상한 (서버와 같음)
 export const MAX_REPORT_BYTES = 5 * 1024 * 1024
 
-export const UNSUPPORTED_FILE_MESSAGE = '엑셀(.xlsx) 파일만 올릴 수 있어요'
+export const UNSUPPORTED_FILE_MESSAGE = '엑셀(.xlsx)이나 PDF 파일만 올릴 수 있어요'
 export const TOO_LARGE_MESSAGE = '보고서가 너무 커서 분석할 수 없어요'
 export const AI_FAILED_MESSAGE = 'AI 분석에 실패했어요. 잠시 후 다시 올려 주세요.'
 export const UPLOAD_FAILED_MESSAGE = '보고서를 분석하지 못했어요.'
@@ -17,7 +17,8 @@ export class ReportUploadError extends Error {}
 
 // 서버로 보내기 전에 파일 종류와 크기를 확인. 문제가 있으면 안내 문구, 통과하면 null
 export function validateReportFile(file: File): string | null {
-  if (!file.name.toLowerCase().endsWith('.xlsx')) return UNSUPPORTED_FILE_MESSAGE
+  const lowerName = file.name.toLowerCase()
+  if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.pdf')) return UNSUPPORTED_FILE_MESSAGE
   if (file.size > MAX_REPORT_BYTES) return TOO_LARGE_MESSAGE
   return null
 }
