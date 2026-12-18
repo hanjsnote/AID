@@ -56,6 +56,7 @@ AID는 광고 지표나 보고서를 입력하면 사전에 정리된 패턴표�
 
 ### Infra & DevOps
 | 분류 | 기술 |
+| --- | --- |
 | 배포 | Render (Web Service, 무료) |
 | DB 호스팅 |	Neon (PostgreSQL, production / dev 브랜치 분리) |
 | CDN / 프록시 | Cloudflare (Render 앞단) |
