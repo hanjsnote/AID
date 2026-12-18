@@ -2,6 +2,7 @@ import argparse
 import dataclasses
 import json
 import logging
+import os
 import sys
 import time
 from datetime import date
@@ -15,15 +16,16 @@ from aid.report.opinion import (
     collect_materials,
     generate_opinions,
 )
-from aid.report.reader import ReportReadError, read_workbook
+from aid.report.reader import ReportReadError
+from aid.report.router import READERS, UNSUPPORTED_FILE_MESSAGE
 from aid.report.structure import (
     STRUCTURE_REASONING,
     ReportStructureError,
     interpret_structure,
 )
 
-# 엑셀 보고서 한 개로 "읽기 → GPT 표 위치 지도 → 단위별 지표 계산"을 직접 돌려 보는 확인용 스크립트.
-# 실제 OpenAI를 호출한다. 사용법(AID 루트에서): python -m aid.scripts.try_report <xlsx 경로> [--reasoning low|medium|high]
+# 엑셀·PDF 보고서 한 개로 "읽기 → GPT 표 위치 지도 → 단위별 지표 계산"을 직접 돌려 보는 확인용 스크립트.
+# 실제 OpenAI를 호출한다. 사용법(AID 루트에서): python -m aid.scripts.try_report <xlsx 또는 pdf 경로> [--reasoning low|medium|high]
 
 
 def print_unit(unit: UnitMetrics | UnitSkipped) -> None:
@@ -85,10 +87,10 @@ def print_opinion_result(
 
 
 def main() -> None:
-    """엑셀 파일을 읽어 표 위치 지도와 단위별 지표 결과를 차례로 출력한다."""
+    """엑셀·PDF 파일을 읽어 표 위치 지도와 단위별 지표 결과를 차례로 출력한다."""
 
     parser = argparse.ArgumentParser(description="보고서 구조 해석을 직접 확인한다")
-    parser.add_argument("path", help="확인할 .xlsx 파일 경로")
+    parser.add_argument("path", help="확인할 .xlsx 또는 .pdf 파일 경로")
     parser.add_argument(
         "--reasoning",
         choices=["low", "medium", "high"],
@@ -99,13 +101,18 @@ def main() -> None:
     load_dotenv()
     logging.basicConfig(level=logging.INFO)
 
+    reader = READERS.get(os.path.splitext(args.path)[1].lower())
+    if reader is None:
+        print(UNSUPPORTED_FILE_MESSAGE)
+        sys.exit(1)
+
     with open(args.path, "rb") as file:
         data = file.read()
 
     start = time.perf_counter()
 
     try:
-        workbook = read_workbook(data)
+        workbook = reader(data)
         read_done = time.perf_counter()
         print(f"== 좌표 텍스트 글자 수: {len(workbook.to_text())}")
         report_map = interpret_structure(workbook, args.reasoning)

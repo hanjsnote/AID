@@ -36,6 +36,7 @@ function ChatInput(props: ChatInputProps) {
                 type="button"
                 className="icon-button upload-button"
                 aria-label="보고서 올리기"
+                title="엑셀(.xlsx)·PDF 보고서 올리기"
                 disabled={props.isLoading}
                 onClick={() => fileInputRef.current?.click()}
             >
@@ -43,7 +44,7 @@ function ChatInput(props: ChatInputProps) {
             </button>
             <input
                 type="file"
-                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.pdf,application/pdf"
                 hidden
                 ref={fileInputRef}
                 onChange={handleFileChange}

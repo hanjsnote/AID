@@ -27,3 +27,5 @@ sqlalchemy==2.1.10
 psycopg[binary]==3.3.10
 argon2-cffi==25.1.0
 python-multipart==0.0.34
+pdfplumber==0.11.11
+fpdf2==2.9.0

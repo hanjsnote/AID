@@ -1,9 +1,11 @@
+import dataclasses
 import io
 
 import openpyxl
 import pytest
 
 from datetime import date, datetime, timedelta, timezone
+from fpdf import FPDF
 from openai import OpenAIError
 from sqlalchemy import func, select
 
@@ -11,6 +13,7 @@ from aid.db.models import Diagnosis, Message, ReportAnalysis, User
 from aid.engine.direction import UP
 from aid.engine.metrics import OPTIONAL_METRICS, REQUIRED_METRICS
 from aid.report import router as report_router
+from aid.report.pdf_reader import NO_TEXT_MESSAGE
 from aid.report.reader import TOO_LARGE_MESSAGE, UNREADABLE_MESSAGE
 from aid.report.router import (
     MAX_UPLOAD_BYTES,
@@ -139,9 +142,9 @@ def test_upload_report_requires_login(api_client, db_session):
     assert counts(db_session) == (0, 0, 0)
 
 
-# 엑셀이 아닌 파일은 GPT를 부르기 전에 422로 막는지 확인
+# 엑셀·PDF가 아닌 파일(.txt)은 GPT를 부르기 전에 422로 막는지 확인
 def test_upload_report_rejects_non_xlsx(logged_in_client, fake_gpt):
-    response = upload(logged_in_client, "report.pdf", b"%PDF")
+    response = upload(logged_in_client, "report.txt", b"text")
 
     assert response.status_code == 422
     assert response.json()["detail"] == UNSUPPORTED_FILE_MESSAGE
@@ -484,3 +487,70 @@ def test_upload_422_too_many_cards(logged_in_client, db_session, monkeypatch):
     assert response.json()["detail"] == TOO_MANY_CARDS_MESSAGE
     assert counts(db_session) == (0, 0, 0)
     assert used_points(get_tester_id(db_session)) == REPORT_POINTS
+
+
+# 테두리 표 PDF bytes를 만드는 테스트 도우미 (매체 2개의 이전·이번 노출·클릭·비용, 영문·숫자만)
+def make_pdf_table_bytes():
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=10)
+    rows = [
+        ("Media", "Impr", "Clicks", "Cost"),
+        ("A (prev)", 1000, 50, 10000),
+        ("A (curr)", 2000, 150, 40000),
+        ("B (prev)", 1000, 50, 10000),
+        ("B (curr)", 2000, 150, 40000),
+    ]
+    for row in rows:
+        for value in row:
+            pdf.cell(30, 8, str(value), border=1)
+        pdf.ln()
+    return bytes(pdf.output())
+
+
+# 선만 있고 글자가 없는 (스캔 같은) PDF bytes를 만드는 테스트 도우미
+def make_scanned_pdf_bytes():
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.rect(20, 20, 100, 40)
+    pdf.line(20, 40, 120, 40)
+    return bytes(pdf.output())
+
+
+# 테두리 표 PDF를 올리면 엑셀과 같은 규칙으로 카드·진단이 저장되고 사용 한도가 차감되는지 확인
+def test_upload_pdf_report(logged_in_client, db_session, monkeypatch):
+    pdf_map = make_report_map()
+    pdf_map = ReportMap(
+        pdf_map.report_type,
+        pdf_map.report_title,
+        (dataclasses.replace(pdf_map.pair_tables[0], sheet="PDF"),),
+        (), (), (), (),
+    )
+    monkeypatch.setattr("aid.report.router.interpret_structure", lambda workbook: pdf_map)
+
+    response = upload(logged_in_client, "report.pdf", make_pdf_table_bytes())
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["userMessage"]["content"] == "📎 report.pdf"
+    assert body["assistantMessage"]["report"]["cards"]
+
+    diagnoses = db_session.scalars(select(Diagnosis).order_by(Diagnosis.id)).all()
+    assert len(diagnoses) == 2
+    analysis = db_session.scalars(select(ReportAnalysis)).one()
+    cards = {card["unitName"]: card for card in analysis.payload["cards"]}
+    assert cards["매체A"]["diagnosisId"] == diagnoses[0].id
+    assert cards["매체B"]["diagnosisId"] == diagnoses[1].id
+    assert cards["전체(매체 합산)"]["diagnosisId"] is None
+    assert used_points(get_tester_id(db_session)) == REPORT_POINTS + 3 * CARD_POINTS
+
+
+# 글자가 없는 PDF는 스캔 안내 문구로 422이고, 저장도 사용 한도 차감도 없는지 확인
+def test_upload_scanned_pdf_422(logged_in_client, db_session, fake_gpt):
+    response = upload(logged_in_client, "scan.pdf", make_scanned_pdf_bytes())
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == NO_TEXT_MESSAGE
+    assert counts(db_session) == (0, 0, 0)
+    assert used_points(get_tester_id(db_session)) == 0
+    assert fake_gpt == []
