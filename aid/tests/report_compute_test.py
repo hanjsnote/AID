@@ -195,6 +195,20 @@ def test_parse_dates_text_with_year():
         assert parse_dates([text], TODAY) == [date(2026, 12, 1)]
 
 
+# 미국식 월/일/연도 글자(요일 괄호 포함)를 넣어 날짜로 읽히는지 확인
+def test_parse_dates_month_day_year():
+    assert parse_dates(["8/30/2024", "12/1/2025", "8/30/2024(금)"], TODAY) == [
+        date(2024, 8, 30),
+        date(2025, 12, 1),
+        date(2024, 8, 30),
+    ]
+
+
+# 달력에 없는 미국식 날짜를 넣어 None이 되는지 확인
+def test_parse_dates_month_day_year_invalid():
+    assert parse_dates(["13/1/2024", "2/30/2024"], TODAY) == [None, None]
+
+
 # 연도 없는 날짜들을 넣어 오늘의 연도로 읽는지 확인
 def test_parse_dates_text_without_year():
     assert parse_dates(["12/01(화)", "12.02", "12월 3일"], TODAY) == [
