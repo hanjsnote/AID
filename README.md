@@ -241,4 +241,4 @@ python -m pytest
 ## 개발 기록 (블로그)
 https://hanjsnote.tistory.com/
 
-## 이 프로젝트는 광고 회사 울프웍스(https://www.wfws.co.kr/)의 의뢰를 받아 제작한 시연용 프로젝트 입니다.
+## 이 프로젝트는 광고 회사 울프웍스(https://www.wfws.co.kr/) 의뢰를 받아 제작한 시연용 프로젝트 입니다.
